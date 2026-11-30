@@ -636,7 +636,11 @@ export class ReplayPlayer {
   readonly clips: ReplayClip[];
   readonly tableScale: number;
   readonly reducedMotion: boolean;
+  /** When true, the montage wraps back to the first clip instead of finishing (exit via skip). */
+  readonly loop: boolean;
   clipIndex = 0;
+  /** Number of times the montage has wrapped back to the first clip. */
+  loopCount = 0;
   elapsedReal = 0;
   timeScale = 0.55;
   cutFlash = 1;
@@ -647,10 +651,11 @@ export class ReplayPlayer {
   private finished = false;
   private pendingCut = true;
 
-  constructor(clips: ReplayClip[], tableScale = 1, reducedMotion = false) {
+  constructor(clips: ReplayClip[], tableScale = 1, reducedMotion = false, loop = false) {
     this.clips = clips;
     this.tableScale = tableScale;
     this.reducedMotion = reducedMotion;
+    this.loop = loop;
     if (clips.length === 0) {
       this.finished = true;
       this.cutFlash = 0;
@@ -708,8 +713,14 @@ export class ReplayPlayer {
 
     let switchedClip = false;
     if (this.cursor >= clip.endTime) {
-      if (this.clipIndex + 1 < this.clips.length) {
-        this.clipIndex++;
+      const hasNext = this.clipIndex + 1 < this.clips.length;
+      if (hasNext || this.loop) {
+        if (hasNext) {
+          this.clipIndex++;
+        } else {
+          this.clipIndex = 0;
+          this.loopCount++;
+        }
         const next = this.clips[this.clipIndex];
         this.cursor = next.startTime;
         this.clipElapsedReal = 0;

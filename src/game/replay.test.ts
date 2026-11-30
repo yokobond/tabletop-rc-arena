@@ -294,6 +294,38 @@ describe('ReplayPlayer', () => {
     expect(seenEvents.map((e) => e.type)).toEqual(['break', 'fall']);
   });
 
+  it('loops the montage back to the first clip until skipped when loop is enabled', () => {
+    const clipA = {
+      kind: 'heavy-crash' as const,
+      frames: [
+        makeFrame(1.0),
+        makeFrame(1.5, { events: [{ type: 'fall', player: 'p2', x: 0, y: 0, z: 0, scoredBy: 'p1' }] }),
+        makeFrame(2.0),
+      ],
+      startTime: 1.0,
+      endTime: 2.0,
+      focusTime: 1.5,
+      focusPlayer: 'p2' as const,
+      focusPoint: { x: 0, y: 0, z: 0 },
+      score: Infinity,
+    };
+    const clipB = { ...clipA, kind: 'decisive' as const };
+    const player = new ReplayPlayer([clipA, clipB], 1, false, true);
+    const indices: number[] = [];
+    let falls = 0;
+    for (let i = 0; i < 2000 && player.loopCount < 2; i++) {
+      const res = player.step(0.03);
+      expect(res.finished).toBe(false);
+      falls += res.events.filter((e) => e.type === 'fall').length;
+      if (res.switchedClip) indices.push(player.clipIndex);
+    }
+    expect(player.active).toBe(true);
+    expect(player.loopCount).toBe(2);
+    expect(indices).toEqual([1, 0, 1, 0]);
+    // Each pass through each clip re-emits its events once.
+    expect(falls).toBe(4);
+  });
+
   it('captures frames from a real GameEngine knock-off match and builds a valid montage', () => {
     const engine = new GameEngine();
     engine.startMatch({ stage: 'sumo', targetScore: 1 });

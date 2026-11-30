@@ -171,7 +171,7 @@ export function ReplayInsert() {
         </div>
         <div className="replay-bottombar">
           <button type="button" className="replay-skip" onClick={() => skipReplay(true)}>
-            スキップ
+            結果を見る
           </button>
         </div>
       </div>
