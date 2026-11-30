@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { getState, pauseIfRunning, useGame } from '../runtime/store';
 import { ArenaEditor } from './ArenaEditor';
 import { ArHint } from './ArPanel';
+import { BeginnerHints } from './BeginnerHints';
 import { Dock } from './Dock';
 import { GameScene } from './GameScene';
 import { Garage } from './Garage';
@@ -40,6 +41,8 @@ export function App() {
         <>
           <Scoreboard />
           {!replaying && <CenterMessages />}
+          {/* Stays mounted through replays so the hints keep their place. */}
+          <BeginnerHints />
           {touchControls && phase !== 'finished' && !replaying && !paused && <TouchPads />}
           {phase !== 'finished' && !replaying && <Dock />}
         </>

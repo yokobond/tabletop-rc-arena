@@ -16,6 +16,7 @@ import {
 } from '../runtime/store';
 import { ArPanel } from './ArPanel';
 import { ControlsHelp } from './controls';
+import { HowToPlayButton } from './HowToPlay';
 import { OnlinePanel } from './OnlinePanel';
 import { RuleFields } from './RuleFields';
 
@@ -33,6 +34,7 @@ export function TitleOverlay() {
           RC <span className="title-accent">SUMO</span> ARENA
         </h1>
         <p className="lead">机の上のリモコンカー相撲。体当たりで相手をテーブルから突き落とせ。</p>
+        <HowToPlayButton firstVisit className="title-howto" />
         <div className="title-fields">
           <RuleFields />
         </div>
@@ -90,6 +92,7 @@ export function PauseOverlay() {
             タイトルへ
           </button>
         </div>
+        <HowToPlayButton />
         <ControlsHelp />
       </section>
     </div>
