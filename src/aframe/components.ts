@@ -1056,7 +1056,7 @@ AFRAME.registerComponent('sumo-arena-manager', {
       audio.win();
       return;
     }
-    this.player = new ReplayPlayer(clips, engine.stage.tableScale, prefersReducedMotion());
+    this.player = new ReplayPlayer(clips, engine.stage.tableScale, prefersReducedMotion(), true);
     this.replayTime = 0;
     this.replayShake = 0;
     this.camReady = false;
