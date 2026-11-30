@@ -4,6 +4,7 @@ import { CpuController } from '../game/ai';
 import { ARENA_ITEMS, ROTATE_STEP, applyArenaEdit, findFreeSpot, type ArenaEdit, type ArenaItemType, type ArenaList } from '../game/arena';
 import { asCustomStage, cleanArenaName, readArenaFile, writeArenaFile } from '../game/arenaFile';
 import type { CarDesign } from '../game/bodyParts';
+import type { ReplayStatus } from '../game/replay';
 import { STAGES } from '../game/stages';
 import type {
   CameraPreset,
@@ -167,6 +168,8 @@ export interface GameState {
   shareDesign: boolean;
   /** The garage is open on this car's body (title screen only). */
   garage: PlayerId | null;
+  /** Active highlight/decisive replay montage shown before the winner overlay. */
+  replay: ReplayStatus | null;
 }
 
 function detectTouch() {
@@ -301,6 +304,7 @@ let state: GameState = {
   designs: { p1: null, p2: null },
   shareDesign: false,
   garage: null,
+  replay: null,
 };
 
 const listeners = new Set<() => void>();
@@ -337,13 +341,27 @@ const isRunning = () => RUNNING.includes(state.phase) && !state.paused && !heldF
 input.captureKeys = isRunning;
 input.onPauseKey = () => togglePause();
 
+export const replayHooks: {
+  skip: ((immediate?: boolean) => void) | null;
+  clear: (() => void) | null;
+} = { skip: null, clear: null };
+
+export function setReplayState(replay: ReplayStatus | null) {
+  emit({ replay });
+}
+
+export function skipReplay(immediate = false) {
+  replayHooks.skip?.(immediate);
+}
+
 export function startMatch() {
   audio.unlock();
   input.clearKeys();
+  replayHooks.clear?.();
   (document.activeElement as HTMLElement | null)?.blur?.();
   if (isOnline()) {
     currentView()?.sendStart();
-    emit({ banner: null, showGo: false, editing: false, editSelection: null });
+    emit({ banner: null, showGo: false, editing: false, editSelection: null, replay: null });
     return;
   }
   const engine = getEngine();
@@ -359,24 +377,27 @@ export function startMatch() {
     winner: null,
     banner: null,
     showGo: false,
+    replay: null,
     carTelemetry: { p1: initialTelemetry(), p2: initialTelemetry() },
   });
 }
 
 export function backToTitle() {
   audio.silenceEngines();
+  replayHooks.clear?.();
   if (isOnline()) {
     currentView()?.sendTitle();
-    emit({ banner: null, showGo: false });
+    emit({ banner: null, showGo: false, replay: null });
     return;
   }
   cpu = null;
   getEngine().loadStage();
-  emit({ phase: 'idle', paused: false, winner: null, banner: null, showGo: false, scores: { p1: 0, p2: 0 } });
+  emit({ phase: 'idle', paused: false, winner: null, banner: null, showGo: false, replay: null, scores: { p1: 0, p2: 0 } });
 }
 
 export function togglePause() {
-  if (!RUNNING.includes(state.phase)) return;
+  const canPauseReplay = !isOnline() && state.replay !== null;
+  if (!RUNNING.includes(state.phase) && !canPauseReplay) return;
   input.clearKeys();
   if (isOnline()) {
     currentView()?.sendPause();
@@ -799,10 +820,11 @@ export function goOnline() {
   if (state.online.status === 'connecting' || state.online.status === 'on') return;
   audio.unlock();
   audio.silenceEngines();
+  replayHooks.clear?.();
   cpu = null;
   clearHistory();
   forgetSharedArt();
-  emit({ online: { ...offlineState(), status: 'connecting' }, banner: null, showGo: false, editing: false, editSelection: null, canUndo: false });
+  emit({ online: { ...offlineState(), status: 'connecting' }, banner: null, showGo: false, replay: null, editing: false, editSelection: null, canUndo: false });
   connectOnline()
     .then(() => publishTelemetry())
     .catch((err: unknown) => {
@@ -813,6 +835,7 @@ export function goOnline() {
 
 export function goOffline() {
   audio.silenceEngines();
+  replayHooks.clear?.();
   void leaveOnline().finally(() => {
     cpu = null;
     clearHistory();
@@ -832,6 +855,7 @@ export function goOffline() {
       winner: null,
       banner: null,
       showGo: false,
+      replay: null,
       scores: { p1: 0, p2: 0 },
     });
   });
@@ -873,6 +897,7 @@ function exitVrToTitle() {
 /** A / X button. */
 export function vrPrimaryAction() {
   if (state.paused) togglePause();
+  else if (state.replay) skipReplay(false);
   else if (state.phase === 'finished') startMatch();
 }
 

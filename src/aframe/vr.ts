@@ -201,6 +201,11 @@ function panelContent(s: GameState) {
   if (s.paused) {
     main = '一時停止';
     sub = 'A / X: 再開　　B / Y: タイトルへ';
+  } else if (s.replay) {
+    const label = s.replay.kind === 'part-break' ? '部品破損' : s.replay.kind === 'heavy-crash' ? '激突！' : '決着の瞬間';
+    main = s.replay.clipCount > 1 ? `REPLAY ${s.replay.clipIndex + 1}/${s.replay.clipCount}` : 'REPLAY';
+    sub = `${label}　　A / X: スキップ`;
+    color = s.replay.kind === 'decisive' ? '#FACC15' : '#FB7185';
   } else if (s.phase === 'finished' && s.winner) {
     main = `${name(s.winner)} WIN!`;
     color = COLORS[s.winner];
@@ -287,12 +292,12 @@ function drawPanel(g: CanvasRenderingContext2D, c: ReturnType<typeof panelConten
   if (c.main) {
     g.fillStyle = c.color;
     g.font = `700 ${c.sub ? 112 : 136}px ${display}`;
-    g.fillText(c.main, W / 2, c.sub ? 226 : 258);
+    g.fillText(c.main, W / 2, c.sub ? 226 : 258, W - 64);
   }
   if (c.sub) {
     g.fillStyle = '#E2E8F0';
     g.font = `700 32px ${ui}`;
-    g.fillText(c.sub, W / 2, 334);
+    g.fillText(c.sub, W / 2, 334, W - 64);
   }
 }
 

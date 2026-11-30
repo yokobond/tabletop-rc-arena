@@ -70,7 +70,7 @@ export function ArPanel() {
 
 /** Asks for the marker while it is not in the picture. */
 export function ArHint() {
-  const lost = useGame((s) => s.arActive && !s.arTracking);
+  const lost = useGame((s) => s.arActive && !s.arTracking && !s.replay);
   if (!lost) return null;
   return (
     <p className="ar-hint" role="status">

@@ -6,7 +6,7 @@ import { Dock } from './Dock';
 import { GameScene } from './GameScene';
 import { Garage } from './Garage';
 import { CenterMessages, Scoreboard } from './Hud';
-import { PauseOverlay, TitleOverlay, WinnerOverlay } from './Overlays';
+import { PauseOverlay, ReplayInsert, TitleOverlay, WinnerOverlay } from './Overlays';
 import { TouchPads } from './TouchPads';
 
 export function App() {
@@ -17,6 +17,7 @@ export function App() {
   const arActive = useGame((s) => s.arActive);
   const editing = useGame((s) => s.editing);
   const garage = useGame((s) => s.garage);
+  const replay = useGame((s) => s.replay);
 
   useEffect(() => {
     const onVisibility = () => {
@@ -28,6 +29,7 @@ export function App() {
   }, []);
 
   const inMatch = phase !== 'idle';
+  const replaying = replay !== null;
   return (
     <div className={`app ${arActive ? 'is-ar' : ''} ${editing ? 'is-editing' : ''}`}>
       {/* The rear camera's picture, behind the scene; ar-session feeds it. */}
@@ -37,15 +39,16 @@ export function App() {
       {inMatch && (
         <>
           <Scoreboard />
-          <CenterMessages />
-          {touchControls && phase !== 'finished' && !paused && <TouchPads />}
-          {phase !== 'finished' && <Dock />}
+          {!replaying && <CenterMessages />}
+          {touchControls && phase !== 'finished' && !replaying && !paused && <TouchPads />}
+          {phase !== 'finished' && !replaying && <Dock />}
         </>
       )}
+      {replaying && <ReplayInsert />}
       {/* Editing happens on the table itself, so the title makes way for a panel below it. */}
       {phase === 'idle' && (garage ? <Garage /> : editing ? <ArenaEditor /> : <TitleOverlay />)}
       {paused && !settingsOpen && <PauseOverlay />}
-      {phase === 'finished' && <WinnerOverlay />}
+      {phase === 'finished' && !replaying && <WinnerOverlay />}
     </div>
   );
 }

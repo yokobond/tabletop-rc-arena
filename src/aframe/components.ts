@@ -1,7 +1,16 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { RESPAWN_HOVER_Y, FIXED_STEP, MAX_BOOST_SPEED, TABLE_HALF_X, TABLE_HALF_Z, TABLE_THICKNESS, FLOOR_Y, tableHalfX } from '../game/constants';
 import type { ArenaList } from '../game/arena';
-import type { CameraPreset, CarInput, GameEvent, PlayerId, PropDefinition, StageDefinition, StaticObstacle, TableArt } from '../game/types';
+import {
+  ReplayPlayer,
+  ReplayRecorder,
+  SAMPLE_INTERVAL,
+  captureReplayFrame,
+  type ReplayCarSnapshot,
+  type ReplayPartPose,
+  type ReplayPose,
+} from '../game/replay';
+import type { CameraPreset, CarInput, GameEvent, MatchPhase, PlayerId, PropDefinition, StageDefinition, StaticObstacle, TableArt } from '../game/types';
 import { NO_INPUT } from '../game/types';
 import { audio } from '../runtime/audio';
 import { input } from '../runtime/input';
@@ -13,6 +22,8 @@ import {
   getState,
   playerName,
   publishTelemetry,
+  replayHooks,
+  setReplayState,
   showFallBanner,
   showGoFlash,
   subscribe,
@@ -31,85 +42,149 @@ import { floorTexture, makeCanvas, sparkTexture, skyTexture, tableTexture, woodS
 const prefersReducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
 
 // ---------------------------------------------------------------------------
-// Sparks: a pooled point cloud, so that a heavy crash never allocates.
+// Sparks: pooled point clouds for live play and slow-motion replay.
 // ---------------------------------------------------------------------------
 const SPARK_COUNT = 360;
+const REPLAY_SPARK_COUNT = 260;
 const SPARK_SIZE = 0.075;
-const sparks = {
-  positions: new Float32Array(SPARK_COUNT * 3),
-  colors: new Float32Array(SPARK_COUNT * 3),
-  velocities: new Float32Array(SPARK_COUNT * 3),
-  life: new Float32Array(SPARK_COUNT),
-  maxLife: new Float32Array(SPARK_COUNT),
-  next: 0,
-};
 const tmpColor = new THREE.Color();
 
-function emitSparks(x: number, y: number, z: number, count: number, color: number, speed: number, up = 1) {
+interface SparkPool {
+  count: number;
+  positions: Float32Array;
+  colors: Float32Array;
+  velocities: Float32Array;
+  life: Float32Array;
+  maxLife: Float32Array;
+  next: number;
+  geometry: any;
+  points: any;
+  material: any;
+}
+
+function createSparkPool(count: number): SparkPool {
+  const positions = new Float32Array(count * 3);
+  for (let i = 0; i < count; i++) positions[i * 3 + 1] = -99;
+  return {
+    count,
+    positions,
+    colors: new Float32Array(count * 3),
+    velocities: new Float32Array(count * 3),
+    life: new Float32Array(count),
+    maxLife: new Float32Array(count),
+    next: 0,
+    geometry: null,
+    points: null,
+    material: null,
+  };
+}
+
+function emitPoolSparks(pool: SparkPool, x: number, y: number, z: number, count: number, color: number, speed: number, up = 1) {
   tmpColor.set(color);
   for (let n = 0; n < count; n++) {
-    const i = sparks.next;
-    sparks.next = (i + 1) % SPARK_COUNT;
+    const i = pool.next;
+    pool.next = (i + 1) % pool.count;
     const angle = Math.random() * Math.PI * 2;
     const v = speed * (0.3 + Math.random() * 0.8);
-    sparks.positions[i * 3] = x;
-    sparks.positions[i * 3 + 1] = y;
-    sparks.positions[i * 3 + 2] = z;
-    sparks.velocities[i * 3] = Math.cos(angle) * v;
-    sparks.velocities[i * 3 + 1] = up * (0.4 + Math.random()) * speed * 0.7;
-    sparks.velocities[i * 3 + 2] = Math.sin(angle) * v;
-    sparks.colors[i * 3] = tmpColor.r;
-    sparks.colors[i * 3 + 1] = tmpColor.g;
-    sparks.colors[i * 3 + 2] = tmpColor.b;
-    sparks.maxLife[i] = sparks.life[i] = 0.3 + Math.random() * 0.45;
+    pool.positions[i * 3] = x;
+    pool.positions[i * 3 + 1] = y;
+    pool.positions[i * 3 + 2] = z;
+    pool.velocities[i * 3] = Math.cos(angle) * v;
+    pool.velocities[i * 3 + 1] = up * (0.4 + Math.random()) * speed * 0.7;
+    pool.velocities[i * 3 + 2] = Math.sin(angle) * v;
+    pool.colors[i * 3] = tmpColor.r;
+    pool.colors[i * 3 + 1] = tmpColor.g;
+    pool.colors[i * 3 + 2] = tmpColor.b;
+    pool.maxLife[i] = pool.life[i] = 0.3 + Math.random() * 0.45;
   }
+}
+
+function clearSparkPool(pool: SparkPool) {
+  pool.life.fill(0);
+  for (let i = 0; i < pool.count; i++) pool.positions[i * 3 + 1] = -99;
+  if (pool.geometry) {
+    pool.geometry.attributes.position.needsUpdate = true;
+    pool.geometry.attributes.color.needsUpdate = true;
+  }
+}
+
+function stepSparkPool(pool: SparkPool, dt: number) {
+  if (dt <= 0) return;
+  let dirty = false;
+  for (let i = 0; i < pool.count; i++) {
+    if (pool.life[i] <= 0) continue;
+    dirty = true;
+    pool.life[i] -= dt;
+    if (pool.life[i] <= 0) {
+      pool.positions[i * 3 + 1] = -99;
+      continue;
+    }
+    pool.velocities[i * 3 + 1] -= 6 * dt;
+    pool.positions[i * 3] += pool.velocities[i * 3] * dt;
+    pool.positions[i * 3 + 1] += pool.velocities[i * 3 + 1] * dt;
+    pool.positions[i * 3 + 2] += pool.velocities[i * 3 + 2] * dt;
+    const fade = Math.max(0, 1 - dt * 3.2);
+    pool.colors[i * 3] *= fade;
+    pool.colors[i * 3 + 1] *= fade;
+    pool.colors[i * 3 + 2] *= fade;
+  }
+  if (dirty && pool.geometry) {
+    pool.geometry.attributes.position.needsUpdate = true;
+    pool.geometry.attributes.color.needsUpdate = true;
+  }
+}
+
+const sparks = createSparkPool(SPARK_COUNT);
+const replaySparks = createSparkPool(REPLAY_SPARK_COUNT);
+
+function emitSparks(x: number, y: number, z: number, count: number, color: number, speed: number, up = 1) {
+  emitPoolSparks(sparks, x, y, z, count, color, speed, up);
+}
+
+function emitReplaySparks(x: number, y: number, z: number, count: number, color: number, speed: number, up = 1) {
+  emitPoolSparks(replaySparks, x, y, z, count, color, speed, up);
+}
+
+function buildSparkPoints(pool: SparkPool, texture: any) {
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(pool.positions, 3));
+  geometry.setAttribute('color', new THREE.BufferAttribute(pool.colors, 3));
+  const material = new THREE.PointsMaterial({
+    size: SPARK_SIZE,
+    map: texture,
+    vertexColors: true,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    sizeAttenuation: true,
+  });
+  const points = new THREE.Points(geometry, material);
+  points.frustumCulled = false;
+  pool.geometry = geometry;
+  pool.material = material;
+  pool.points = points;
+  return points;
 }
 
 AFRAME.registerComponent('spark-burst', {
   init(this: any) {
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.BufferAttribute(sparks.positions, 3));
-    geometry.setAttribute('color', new THREE.BufferAttribute(sparks.colors, 3));
-    this.geometry = geometry;
     const texture = new THREE.CanvasTexture(sparkTexture());
-    const material = new THREE.PointsMaterial({
-      size: SPARK_SIZE,
-      map: texture,
-      vertexColors: true,
-      transparent: true,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-      sizeAttenuation: true,
-    });
+    const livePoints = buildSparkPoints(sparks, texture);
+    const replayPoints = buildSparkPoints(replaySparks, texture);
+    replayPoints.visible = false;
     // Point sizes ignore the scale of the VR rig, unlike everything else in the view.
-    this.el.sceneEl.addEventListener('enter-vr', () => (material.size = SPARK_SIZE * VR_WORLD_SCALE));
-    this.el.sceneEl.addEventListener('exit-vr', () => (material.size = SPARK_SIZE));
-    const points = new THREE.Points(geometry, material);
-    points.frustumCulled = false;
-    for (let i = 0; i < SPARK_COUNT; i++) sparks.positions[i * 3 + 1] = -99;
-    this.el.setObject3D('mesh', points);
+    this.el.sceneEl.addEventListener('enter-vr', () => (sparks.material.size = SPARK_SIZE * VR_WORLD_SCALE));
+    this.el.sceneEl.addEventListener('exit-vr', () => (sparks.material.size = SPARK_SIZE));
+    this.el.setObject3D('mesh', livePoints);
+    this.el.setObject3D('replay', replayPoints);
+  },
+  setMode(this: any, liveVisible: boolean, replayVisible: boolean) {
+    if (sparks.points) sparks.points.visible = liveVisible;
+    if (replaySparks.points) replaySparks.points.visible = replayVisible;
   },
   tick(this: any, _t: number, dtMs: number) {
     const dt = Math.min(dtMs / 1000, 0.05);
-    for (let i = 0; i < SPARK_COUNT; i++) {
-      if (sparks.life[i] <= 0) continue;
-      sparks.life[i] -= dt;
-      if (sparks.life[i] <= 0) {
-        sparks.positions[i * 3 + 1] = -99;
-        continue;
-      }
-      sparks.velocities[i * 3 + 1] -= 6 * dt;
-      sparks.positions[i * 3] += sparks.velocities[i * 3] * dt;
-      sparks.positions[i * 3 + 1] += sparks.velocities[i * 3 + 1] * dt;
-      sparks.positions[i * 3 + 2] += sparks.velocities[i * 3 + 2] * dt;
-      // Additive blending: fading the color fades the particle.
-      const fade = 1 - dt * 3.2;
-      sparks.colors[i * 3] *= fade;
-      sparks.colors[i * 3 + 1] *= fade;
-      sparks.colors[i * 3 + 2] *= fade;
-    }
-    this.geometry.attributes.position.needsUpdate = true;
-    this.geometry.attributes.color.needsUpdate = true;
+    stepSparkPool(sparks, dt);
   },
 });
 
@@ -282,6 +357,8 @@ AFRAME.registerComponent('tabletop-arena', {
     this.resize(getState().stage.tableScale);
 
     // Only the table top is left in AR, lying on the real table like a mat.
+    this.room = room;
+    this.roomForced = false;
     let shown = true;
     this.unsubscribe = subscribe(() => {
       const s = getState();
@@ -290,8 +367,15 @@ AFRAME.registerComponent('tabletop-arena', {
       const show = !s.arActive;
       if (show === shown) return;
       shown = show;
-      for (const el of room) el.object3D.visible = show;
+      if (!this.roomForced) {
+        for (const el of room) el.object3D.visible = show;
+      }
     });
+  },
+  setRoomForced(this: any, forced: boolean) {
+    this.roomForced = forced;
+    const show = forced || !getState().arActive;
+    for (const el of this.room) el.object3D.visible = show;
   },
   remove(this: any) {
     this.unsubscribe?.();
@@ -423,6 +507,30 @@ AFRAME.registerComponent('stage-builder', {
       followPose(item.root.object3D, p, smooth);
     });
   },
+  applyReplayProps(this: any, poses: ReplayPose[]) {
+    this.savedProps = this.propItems.map((item: StageItem) => {
+      const o3 = item.root.object3D;
+      return o3 ? { pos: o3.position.clone(), quat: o3.quaternion.clone() } : null;
+    });
+    this.propItems.forEach((item: StageItem, i: number) => {
+      const p = poses[i];
+      const o3 = item.root.object3D;
+      if (!p || !o3) return;
+      o3.position.set(p.x, p.y, p.z);
+      o3.quaternion.set(p.qx, p.qy, p.qz, p.qw);
+    });
+  },
+  restoreLiveProps(this: any) {
+    if (!this.savedProps) return;
+    this.propItems.forEach((item: StageItem, i: number) => {
+      const saved = this.savedProps[i];
+      const o3 = item.root.object3D;
+      if (!saved || !o3) return;
+      o3.position.copy(saved.pos);
+      o3.quaternion.copy(saved.quat);
+    });
+    this.savedProps = null;
+  },
 });
 
 // ---------------------------------------------------------------------------
@@ -514,11 +622,11 @@ AFRAME.registerComponent('rc-car-physics', {
    * origin, and a part that broke off is on a body that started in the chassis' place, so the
    * group simply takes that body's pose (relative to the car).
    */
-  placeParts(this: any, engine: ReturnType<typeof getEngine>) {
+  applyPartPoses(this: any, poses: ReplayPartPose[], brokenSet: Set<string>) {
     const parts: CarParts = this.parts;
     const root = this.el.object3D;
     let rootReady = false;
-    for (const { partId, attached, pose } of engine.partPoses(this.player as PlayerId)) {
+    for (const { partId, attached, pose } of poses) {
       const o3 = this.pieceGroups.get(partId) ?? (parts.partEls as any)[partId]?.object3D;
       if (!o3) continue;
       if (attached) {
@@ -540,11 +648,16 @@ AFRAME.registerComponent('rc-car-physics', {
       o3.userData.detached = true;
     }
     // Hot glue and superglue that let go disappear.
-    for (const j of engine.physics.joints) {
-      if (j.owner !== this.player) continue;
-      const bond = this.bondMeshes.get(`${j.a}|${j.b}`);
-      if (bond) bond.visible = !j.broken;
+    for (const [key, bond] of this.bondMeshes as Map<string, any>) {
+      bond.visible = !brokenSet.has(key);
     }
+  },
+  placeParts(this: any, engine: ReturnType<typeof getEngine>) {
+    const broken = new Set<string>();
+    for (const j of engine.physics.joints) {
+      if (j.owner === this.player && j.broken) broken.add(`${j.a}|${j.b}`);
+    }
+    this.applyPartPoses(engine.partPoses(this.player as PlayerId), broken);
   },
   /** Dresses the chassis in a garage body (or the classic shell and wing for null). */
   dress(this: any, design: CarDesign | null) {
@@ -679,11 +792,117 @@ AFRAME.registerComponent('rc-car-physics', {
     }
     this.updateLabel(car, blinkOn);
   },
+  applyReplayCar(this: any, carSnap: ReplayCarSnapshot, design: CarDesign | null, time: number) {
+    const object = this.el.object3D;
+    const parts: CarParts = this.parts;
+    const body = (parts.body as any).object3D;
+    const flame = (parts.flame as any).object3D;
+    const shield = (parts.shield as any).object3D;
+    const marker = this.marker?.object3D;
+    const sprite = this.label?.sprite;
+
+    this.savedLive = {
+      pos: object.position.clone(),
+      quat: object.quaternion.clone(),
+      wheelRot: parts.wheels.map((w: any) => w.object3D?.rotation.x ?? 0),
+      pivotRot: parts.frontPivots.map((p: any) => p.object3D?.rotation.y ?? 0),
+      flameVis: flame ? flame.visible : false,
+      flameScaleY: flame ? flame.scale.y : 1,
+      bodyVis: body ? body.visible : true,
+      shieldVis: shield ? shield.visible : false,
+      markerVis: marker ? marker.visible : false,
+      markerPos: marker ? marker.position.clone() : null,
+      markerScale: marker ? marker.scale.clone() : null,
+      labelVis: sprite ? sprite.visible : false,
+      labelPos: sprite ? sprite.position.clone() : null,
+      design: this.design,
+    };
+
+    if (design !== this.design && body) this.dress(design);
+
+    const { pose } = carSnap;
+    object.position.set(pose.x, pose.y, pose.z);
+    object.quaternion.set(pose.qx, pose.qy, pose.qz, pose.qw);
+    if (carSnap.status === 'respawning') {
+      object.position.y = RESPAWN_HOVER_Y + Math.sin(time * 4) * 0.03;
+    }
+
+    this.applyPartPoses(carSnap.parts, new Set(carSnap.brokenBonds));
+
+    for (const w of parts.wheels) {
+      const o3 = (w as any).object3D;
+      if (o3) o3.rotation.x = carSnap.wheelSpin;
+    }
+    for (const p of parts.frontPivots) {
+      const o3 = (p as any).object3D;
+      if (o3) o3.rotation.y = -carSnap.steer * 0.42;
+    }
+    if (flame) {
+      flame.visible = carSnap.boosting && carSnap.status === 'driving';
+      if (flame.visible) flame.scale.set(1, 0.85 + Math.sin(time * 32) * 0.25, 1);
+    }
+
+    const ghost = carSnap.status === 'respawning' || carSnap.invulnerable;
+    const blinkOn = Math.sin(time * 22) > -0.35;
+    if (body) body.visible = !ghost || blinkOn;
+    if (shield) shield.visible = ghost;
+    if (marker) {
+      marker.visible = carSnap.status === 'respawning';
+      if (marker.visible) {
+        marker.position.set(carSnap.spawnX, 0.012, carSnap.spawnZ);
+        const s = 1 + Math.sin(time * 7) * 0.14;
+        marker.scale.set(s, s, 1);
+      }
+    }
+    this.updateLabel({ status: carSnap.status }, blinkOn);
+  },
+  restoreLiveCar(this: any) {
+    const saved = this.savedLive;
+    if (!saved) return;
+    this.savedLive = null;
+    const object = this.el.object3D;
+    const parts: CarParts = this.parts;
+    const body = (parts.body as any).object3D;
+    const flame = (parts.flame as any).object3D;
+    const shield = (parts.shield as any).object3D;
+    const marker = this.marker?.object3D;
+    const sprite = this.label?.sprite;
+
+    if (saved.design !== this.design && body) this.dress(saved.design);
+    object.position.copy(saved.pos);
+    object.quaternion.copy(saved.quat);
+    parts.wheels.forEach((w: any, i: number) => {
+      if (w.object3D) w.object3D.rotation.x = saved.wheelRot[i] ?? 0;
+    });
+    parts.frontPivots.forEach((p: any, i: number) => {
+      if (p.object3D) p.object3D.rotation.y = saved.pivotRot[i] ?? 0;
+    });
+    if (flame) {
+      flame.visible = saved.flameVis;
+      flame.scale.y = saved.flameScaleY;
+    }
+    if (body) body.visible = saved.bodyVis;
+    if (shield) shield.visible = saved.shieldVis;
+    if (marker && saved.markerPos && saved.markerScale) {
+      marker.visible = saved.markerVis;
+      marker.position.copy(saved.markerPos);
+      marker.scale.copy(saved.markerScale);
+    }
+    if (sprite && saved.labelPos) {
+      sprite.visible = saved.labelVis;
+      sprite.position.copy(saved.labelPos);
+    }
+    this.placeParts(getEngine());
+  },
 });
 
 // ---------------------------------------------------------------------------
 // sumo-arena-manager: owns the fixed-step loop and routes events.
 // ---------------------------------------------------------------------------
+const SKIP_GUARD_SECONDS = 0.4;
+const VR_FILL_LIGHT_INTENSITY = 9;
+let activeManager: any = null;
+
 function handleEvent(e: GameEvent) {
   switch (e.type) {
     case 'countdown':
@@ -738,7 +957,8 @@ function handleEvent(e: GameEvent) {
       audio.respawn();
       break;
     case 'win':
-      audio.win();
+      if (activeManager) activeManager.startReplayMontage(e.player);
+      else audio.win();
       break;
   }
 }
@@ -747,7 +967,16 @@ const sameInput = (a: CarInput | null, b: CarInput) =>
   a !== null && a.throttle === b.throttle && a.steer === b.steer && a.boost === b.boost;
 
 // Online, model-to-view events arrive through the Croquet view.
-onlineHooks.events = (events) => events.forEach(handleEvent);
+onlineHooks.events = (events) => {
+  if (activeManager) activeManager.handleOnlineEvents(events);
+  else events.forEach(handleEvent);
+};
+
+const tmpClearColor = new THREE.Color();
+const tmpViewport = new THREE.Vector4();
+const tmpScissor = new THREE.Vector4();
+const tmpReplayTarget = new THREE.Vector3();
+const tmpReplayEye = new THREE.Vector3();
 
 AFRAME.registerComponent('sumo-arena-manager', {
   init(this: any) {
@@ -755,22 +984,209 @@ AFRAME.registerComponent('sumo-arena-manager', {
     this.sincePublish = 0;
     this.lastSent = null;
     this.sinceSent = 0;
+    this.recorder = new ReplayRecorder();
+    this.player = null as ReplayPlayer | null;
+    this.pendingEvents = [] as GameEvent[];
+    this.simTime = 0;
+    this.sampleAccum = 0;
+    this.replayTime = 0;
+    this.replayShake = 0;
+    this.lastPhase = 'idle' as MatchPhase;
+    this.lastReplayKey = '';
+    this.replayCamera = new THREE.PerspectiveCamera(42, 16 / 9, 0.05, 120);
+    this.camTarget = new THREE.Vector3();
+    this.camEye = new THREE.Vector3();
+    this.camReady = false;
+    this.vrRenderTarget = null;
+    this.vrScreen = null;
+
+    activeManager = this;
+    replayHooks.skip = (immediate) => this.skipReplay(immediate);
+    replayHooks.clear = () => this.clearReplay();
     input.attach(window);
     audio.setMuted(!getState().sound);
+  },
+  remove(this: any) {
+    if (activeManager === this) activeManager = null;
+    replayHooks.skip = null;
+    replayHooks.clear = null;
+    this.vrRenderTarget?.dispose?.();
+    if (this.vrScreen?.parent) this.vrScreen.parent.remove(this.vrScreen);
+  },
+  resetRecorder(this: any) {
+    this.recorder.reset();
+    this.pendingEvents = [];
+    this.simTime = 0;
+    this.sampleAccum = 0;
+  },
+  clearReplay(this: any) {
+    this.player = null;
+    this.lastReplayKey = '';
+    this.replayShake = 0;
+    this.camReady = false;
+    if (this.vrScreen) this.vrScreen.visible = false;
+    clearSparkPool(replaySparks);
+    this.resetRecorder();
+    setReplayState(null);
+  },
+  cancelReplay(this: any) {
+    if (!this.player) return;
+    this.player = null;
+    this.lastReplayKey = '';
+    this.replayShake = 0;
+    this.camReady = false;
+    if (this.vrScreen) this.vrScreen.visible = false;
+    clearSparkPool(replaySparks);
+    setReplayState(null);
+  },
+  finishReplay(this: any) {
+    this.cancelReplay();
+    audio.win();
+  },
+  skipReplay(this: any, immediate = false) {
+    if (!this.player) return;
+    if (!immediate && this.player.elapsedReal < SKIP_GUARD_SECONDS) return;
+    this.finishReplay();
+  },
+  startReplayMontage(this: any, winner: PlayerId) {
+    const engine = getEngine();
+    const clips = this.recorder.buildMontage(winner);
+    if (clips.length === 0) {
+      this.cancelReplay();
+      audio.win();
+      return;
+    }
+    this.player = new ReplayPlayer(clips, engine.stage.tableScale, prefersReducedMotion());
+    this.replayTime = 0;
+    this.replayShake = 0;
+    this.camReady = false;
+    clearSparkPool(replaySparks);
+    audio.silenceEngines();
+    audio.replayCut();
+    this.syncReplayStore();
+  },
+  syncReplayStore(this: any) {
+    if (!this.player || !this.player.active) return;
+    const clip = this.player.currentClip;
+    if (!clip) return;
+    const flash = Math.round(this.player.cutFlash * 20) / 20;
+    const key = `${this.player.clipIndex}|${this.player.clipCount}|${clip.kind}|${flash}`;
+    if (key === this.lastReplayKey) return;
+    this.lastReplayKey = key;
+    setReplayState({
+      clipIndex: this.player.clipIndex,
+      clipCount: this.player.clipCount,
+      kind: clip.kind,
+      cutFlash: flash,
+    });
+  },
+  handleOnlineEvents(this: any, events: GameEvent[]) {
+    const engine = getEngine();
+    for (const e of events) {
+      if (e.type === 'countdown' && e.value === 3) {
+        this.cancelReplay();
+        this.resetRecorder();
+      }
+      if (e.type === 'win') {
+        if (this.pendingEvents.length > 0 || engine.phase === 'finished') {
+          this.recorder.record(captureReplayFrame(engine, this.simTime, this.pendingEvents));
+          this.pendingEvents = [];
+        }
+        handleEvent(e);
+      } else {
+        if (engine.phase === 'playing' || engine.phase === 'finishing' || e.type === 'fall' || e.type === 'floor') {
+          this.pendingEvents.push(e);
+        }
+        handleEvent(e);
+      }
+    }
+  },
+  handleReplayEvent(this: any, e: GameEvent) {
+    switch (e.type) {
+      case 'crash': {
+        audio.replayCrash(e.strength, e.boosted);
+        const count = Math.min(70, Math.round(12 + e.strength * 11));
+        emitReplaySparks(e.x, e.y, e.z, count, e.boosted ? 0xfde047 : 0xfb923c, 1.1 + e.strength * 0.42);
+        this.replayShake = Math.min(0.11, this.replayShake + e.strength * 0.015 + (e.boosted ? 0.03 : 0));
+        break;
+      }
+      case 'bump':
+        audio.replayBump(e.surface, e.strength);
+        if (e.surface !== 'prop') emitReplaySparks(e.x, e.y, e.z, 6 + Math.round(e.strength * 4), 0xffedd5, 0.9);
+        break;
+      case 'break':
+        audio.replayUnstick(e.kind);
+        emitReplaySparks(e.x, e.y, e.z, 14, e.kind === 'hotglue' ? 0xf9a8d4 : 0x93c5fd, 1.2);
+        this.replayShake = Math.min(0.11, this.replayShake + 0.025);
+        break;
+      case 'land':
+        emitReplaySparks(e.x, e.y + 0.02, e.z, 8, 0xcbd5e1, 0.7, 0.5);
+        break;
+      case 'fall':
+        audio.replayFall();
+        emitReplaySparks(e.x, 0.02, e.z, 34, CAR_COLORS[e.player].hex, 1.5);
+        emitReplaySparks(e.x, 0.02, e.z, 14, 0xffffff, 1);
+        break;
+      case 'floor':
+        audio.floor();
+        emitReplaySparks(e.x, e.y + 0.03, e.z, 26, 0xfacc15, 1.5);
+        break;
+    }
+  },
+  stepReplay(this: any, dt: number, paused: boolean) {
+    if (!this.player) return;
+    audio.silenceEngines();
+    if (paused) return;
+    const res = this.player.step(dt);
+    this.replayTime += dt * this.player.timeScale;
+    stepSparkPool(replaySparks, dt * this.player.timeScale);
+    this.replayShake *= Math.exp(-9 * dt);
+    if (res.switchedClip) {
+      clearSparkPool(replaySparks);
+      this.replayShake = 0;
+      this.camReady = false;
+      audio.replayCut();
+    }
+    for (const re of res.events) this.handleReplayEvent(re);
+    if (res.finished) {
+      this.finishReplay();
+      return;
+    }
+    this.syncReplayStore();
   },
   tick(this: any, _t: number, dtMs: number) {
     const s = getState();
     const dt = Math.min(dtMs / 1000, 0.05);
     const engine = getEngine();
 
+    if (engine.phase === 'countdown' && this.lastPhase !== 'countdown') {
+      this.cancelReplay();
+      this.resetRecorder();
+    }
+    this.lastPhase = engine.phase;
+
     if (isOnline()) {
       // The model steps itself on every browser; this view only sends its own car's input.
+      const view = currentView();
+      if (this.player && engine.phase !== 'finished') {
+        this.cancelReplay();
+      }
+      if ((engine.phase === 'playing' || engine.phase === 'finishing') && view?.synced) {
+        this.simTime += dt;
+        this.sampleAccum += dt;
+        if (this.sampleAccum >= SAMPLE_INTERVAL || this.pendingEvents.length > 0) {
+          this.sampleAccum = 0;
+          this.recorder.record(captureReplayFrame(engine, this.simTime, this.pendingEvents));
+          this.pendingEvents = [];
+        }
+      }
+      this.stepReplay(dt, s.paused || heldForSettings(s));
+
       this.sincePublish += dt;
       if (this.sincePublish >= 1 / 20) {
         this.sincePublish = 0;
         publishTelemetry();
       }
-      const view = currentView();
       this.sinceSent += dt;
       if (view?.seat && view.synced) {
         const running = !s.paused && s.phase !== 'idle' && s.phase !== 'finished';
@@ -782,7 +1198,17 @@ AFRAME.registerComponent('sumo-arena-manager', {
           this.sinceSent = 0;
         }
       }
-      this.updateEngineSounds(engine, s.paused || s.phase === 'idle');
+      this.updateEngineSounds(engine, Boolean(this.player) || s.paused || s.phase === 'idle');
+      return;
+    }
+
+    if (this.player) {
+      this.stepReplay(dt, s.paused || heldForSettings(s));
+      this.sincePublish += dt;
+      if (this.sincePublish >= 1 / 20) {
+        this.sincePublish = 0;
+        publishTelemetry();
+      }
       return;
     }
 
@@ -793,18 +1219,192 @@ AFRAME.registerComponent('sumo-arena-manager', {
     const shared = s.mode === 'cpu';
     while (this.accumulator >= FIXED_STEP) {
       this.accumulator -= FIXED_STEP;
+      const prevPhase = engine.phase;
       const playing = engine.phase === 'playing' || engine.phase === 'finishing';
       const p1: CarInput = input.read('p1', shared);
       const p2: CarInput = cpu ? (playing ? cpu.update(engine, FIXED_STEP) : NO_INPUT) : input.read('p2');
       engine.step(FIXED_STEP, { p1, p2 });
+      const stepEvents = engine.drainEvents();
+      let winEvent: Extract<GameEvent, { type: 'win' }> | null = null;
+      for (const e of stepEvents) {
+        if (e.type === 'win') winEvent = e;
+        else {
+          if (prevPhase === 'playing' || prevPhase === 'finishing') this.pendingEvents.push(e);
+          handleEvent(e);
+        }
+      }
+      if (prevPhase === 'playing' || prevPhase === 'finishing') {
+        this.simTime += FIXED_STEP;
+        this.sampleAccum += FIXED_STEP;
+        if (this.sampleAccum >= SAMPLE_INTERVAL || this.pendingEvents.length > 0 || engine.phase === 'finished') {
+          this.sampleAccum = 0;
+          this.recorder.record(captureReplayFrame(engine, this.simTime, this.pendingEvents));
+          this.pendingEvents = [];
+        }
+      }
+      if (winEvent) handleEvent(winEvent);
     }
-    for (const e of engine.drainEvents()) handleEvent(e);
-    this.updateEngineSounds(engine, false);
+    this.updateEngineSounds(engine, Boolean(this.player));
 
     this.sincePublish += dt;
     if (this.sincePublish >= 1 / 20) {
       this.sincePublish = 0;
       publishTelemetry();
+    }
+  },
+  ensureVrScreen(this: any, sceneEl: any) {
+    if (this.vrScreen) return;
+    const rt = new THREE.WebGLRenderTarget(1280, 720);
+    rt.texture.colorSpace = THREE.SRGBColorSpace;
+    this.vrRenderTarget = rt;
+
+    const group = new THREE.Group();
+    const bezel = new THREE.Mesh(
+      new THREE.PlaneGeometry(2.86, 1.68),
+      new THREE.MeshBasicMaterial({ color: 0x090d16, side: THREE.DoubleSide }),
+    );
+    bezel.position.z = -0.01;
+    const screen = new THREE.Mesh(
+      new THREE.PlaneGeometry(2.7, 1.51875),
+      new THREE.MeshBasicMaterial({ map: rt.texture, toneMapped: false, side: THREE.DoubleSide }),
+    );
+    group.add(bezel, screen);
+    group.position.set(0, 1.15, 1.2);
+    group.rotation.x = (-22 * Math.PI) / 180;
+    group.visible = false;
+    sceneEl.object3D.add(group);
+    this.vrScreen = group;
+  },
+  tock(this: any, _t: number, dtMs: number) {
+    if (!this.player || !this.player.active) {
+      if (this.vrScreen) this.vrScreen.visible = false;
+      return;
+    }
+    const sample = this.player.currentSample();
+    if (!sample) return;
+
+    const sceneEl = this.el.sceneEl;
+    const renderer = sceneEl?.renderer;
+    if (!renderer) return;
+
+    const { frame, camera: cam } = sample;
+    const dt = Math.min(dtMs / 1000, 0.05);
+    const elRad = (cam.elevation * Math.PI) / 180;
+    const azRad = (cam.azimuth * Math.PI) / 180;
+    tmpReplayTarget.set(cam.targetX, cam.targetY, cam.targetZ);
+    tmpReplayEye.set(
+      cam.targetX + Math.sin(azRad) * Math.cos(elRad) * cam.distance,
+      cam.targetY + Math.sin(elRad) * cam.distance,
+      cam.targetZ + Math.cos(azRad) * Math.cos(elRad) * cam.distance,
+    );
+    if (!this.camReady || cam.cut) {
+      this.camTarget.copy(tmpReplayTarget);
+      this.camEye.copy(tmpReplayEye);
+      this.camReady = true;
+    } else {
+      const k = 1 - Math.exp(-9 * dt);
+      this.camTarget.lerp(tmpReplayTarget, k);
+      this.camEye.lerp(tmpReplayEye, k);
+    }
+    this.replayCamera.position.copy(this.camEye);
+    if (this.replayShake > 0.001 && !prefersReducedMotion()) {
+      this.replayCamera.position.x += (Math.random() - 0.5) * this.replayShake;
+      this.replayCamera.position.y += (Math.random() - 0.5) * this.replayShake;
+      this.replayCamera.position.z += (Math.random() - 0.5) * this.replayShake;
+    }
+    this.replayCamera.lookAt(this.camTarget);
+
+    const arenaComp = sceneEl.querySelector('[tabletop-arena]')?.components['tabletop-arena'];
+    const stageComp = sceneEl.querySelector('[stage-builder]')?.components['stage-builder'];
+    const sparkComp = sceneEl.querySelector('[spark-burst]')?.components['spark-burst'];
+    const vrHudEl = sceneEl.querySelector('[vr-hud]');
+    const carComps: { id: PlayerId; comp: any }[] = [];
+    for (const el of sceneEl.querySelectorAll('[rc-car-physics]')) {
+      const comp = el.components['rc-car-physics'];
+      if (comp && (comp.player === 'p1' || comp.player === 'p2')) {
+        carComps.push({ id: comp.player as PlayerId, comp });
+      }
+    }
+
+    const prevClips = renderer.clippingPlanes;
+    const prevSceneVisible = sceneEl.object3D.visible;
+    const prevAutoClear = renderer.autoClear;
+    const prevClearAlpha = renderer.getClearAlpha();
+    renderer.getClearColor(tmpClearColor);
+    renderer.getViewport(tmpViewport);
+    renderer.getScissor(tmpScissor);
+    const prevScissorTest = renderer.getScissorTest();
+    const prevHudVisible = vrHudEl?.object3D?.visible ?? true;
+    const isXr = Boolean(renderer.xr?.isPresenting);
+    const fillLightEl = isXr ? sceneEl.querySelector('#fill-light') : null;
+    const prevFillIntensity = fillLightEl?.getAttribute('light')?.intensity;
+
+    try {
+      sceneEl.object3D.visible = true;
+      renderer.clippingPlanes = [];
+      arenaComp?.setRoomForced(true);
+      stageComp?.applyReplayProps(frame.props);
+      for (const { id, comp } of carComps) {
+        comp.applyReplayCar(frame.cars[id], frame.designs[id], this.replayTime);
+      }
+      sparkComp?.setMode(false, true);
+      if (vrHudEl?.object3D) vrHudEl.object3D.visible = false;
+      if (this.vrScreen) this.vrScreen.visible = false;
+
+      if (isXr) {
+        this.ensureVrScreen(sceneEl);
+        if (fillLightEl) fillLightEl.setAttribute('light', 'intensity', VR_FILL_LIGHT_INTENSITY);
+        const prevXrEnabled = renderer.xr.enabled;
+        const prevTarget = renderer.getRenderTarget();
+        renderer.xr.enabled = false;
+        renderer.setRenderTarget(this.vrRenderTarget);
+        this.replayCamera.aspect = 16 / 9;
+        this.replayCamera.updateProjectionMatrix();
+        renderer.setScissorTest(false);
+        renderer.setClearColor(0x0f172a, 1);
+        renderer.autoClear = false;
+        renderer.clear(true, true, true);
+        renderer.render(sceneEl.object3D, this.replayCamera);
+        renderer.setRenderTarget(prevTarget);
+        renderer.xr.enabled = prevXrEnabled;
+      } else {
+        const viewportEl = document.getElementById('replay-viewport');
+        if (viewportEl) {
+          const rect = viewportEl.getBoundingClientRect();
+          const canvasRect = renderer.domElement.getBoundingClientRect();
+          const scale = canvasRect.width > 0 && Math.abs(tmpViewport.z - canvasRect.width) > 4 ? tmpViewport.z / canvasRect.width : 1;
+          const vx = (rect.left - canvasRect.left) * scale;
+          const vy = (canvasRect.bottom - rect.bottom) * scale;
+          const vw = rect.width * scale;
+          const vh = rect.height * scale;
+          if (vw > 2 && vh > 2) {
+            this.replayCamera.aspect = vw / vh;
+            this.replayCamera.updateProjectionMatrix();
+            renderer.setScissorTest(true);
+            renderer.setViewport(vx, vy, vw, vh);
+            renderer.setScissor(vx, vy, vw, vh);
+            renderer.setClearColor(0x0f172a, 1);
+            renderer.autoClear = false;
+            renderer.clear(true, true, true);
+            renderer.render(sceneEl.object3D, this.replayCamera);
+          }
+        }
+      }
+    } finally {
+      if (fillLightEl && prevFillIntensity !== undefined) fillLightEl.setAttribute('light', 'intensity', prevFillIntensity);
+      renderer.setScissorTest(prevScissorTest);
+      renderer.setViewport(tmpViewport);
+      renderer.setScissor(tmpScissor);
+      renderer.setClearColor(tmpClearColor, prevClearAlpha);
+      renderer.autoClear = prevAutoClear;
+      renderer.clippingPlanes = prevClips;
+      sceneEl.object3D.visible = prevSceneVisible;
+      arenaComp?.setRoomForced(false);
+      stageComp?.restoreLiveProps();
+      for (const { comp } of carComps) comp.restoreLiveCar();
+      sparkComp?.setMode(true, false);
+      if (vrHudEl?.object3D) vrHudEl.object3D.visible = prevHudVisible;
+      if (this.vrScreen) this.vrScreen.visible = Boolean(isXr && this.player?.active);
     }
   },
   updateEngineSounds(this: any, engine: ReturnType<typeof getEngine>, silent: boolean) {
