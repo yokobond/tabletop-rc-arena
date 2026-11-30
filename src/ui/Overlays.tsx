@@ -1,3 +1,5 @@
+import { useEffect } from 'react';
+import type { ReplayClipKind } from '../game/replay';
 import type { PlayerId } from '../game/types';
 import {
   backToTitle,
@@ -7,6 +9,7 @@ import {
   playerName,
   setEditing,
   setSettingsOpen,
+  skipReplay,
   startMatch,
   togglePause,
   useGame,
@@ -117,6 +120,58 @@ export function WinnerOverlay() {
           設定を変える
         </button>
       </section>
+    </div>
+  );
+}
+
+const REPLAY_LABELS: Record<ReplayClipKind, string> = {
+  'part-break': '部品破損',
+  'heavy-crash': '激突！',
+  decisive: '決着の瞬間',
+};
+
+export function ReplayInsert() {
+  const replay = useGame((s) => s.replay);
+  const paused = useGame((s) => s.paused);
+
+  useEffect(() => {
+    if (!replay || paused) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code === 'Space' || e.code === 'Enter') {
+        e.preventDefault();
+        skipReplay(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [Boolean(replay), paused]);
+
+  if (!replay) return null;
+  const tag = replay.clipCount > 1 && replay.kind === 'decisive' ? 'FINAL' : 'REPLAY';
+  const badgeText = `${tag} — ${REPLAY_LABELS[replay.kind]}`;
+
+  return (
+    <div className="replay-insert" role="region" aria-label="ハイライトリプレイ">
+      <div className="replay-frame">
+        <div id="replay-viewport" className="replay-viewport" />
+        {replay.cutFlash > 0.02 && <div className="replay-flash" style={{ opacity: replay.cutFlash * 0.65 }} />}
+        <div className="replay-topbar">
+          <span className={`replay-badge is-${replay.kind}`}>
+            <span className="replay-dot" aria-hidden="true" />
+            {badgeText}
+          </span>
+          {replay.clipCount > 1 && (
+            <span className="replay-counter">
+              {replay.clipIndex + 1} / {replay.clipCount}
+            </span>
+          )}
+        </div>
+        <div className="replay-bottombar">
+          <button type="button" className="replay-skip" onClick={() => skipReplay(true)}>
+            スキップ
+          </button>
+        </div>
+      </div>
     </div>
   );
 }

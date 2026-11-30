@@ -190,6 +190,46 @@ class AudioSynth {
   win() {
     [523, 659, 784, 1047, 1319].forEach((f, i) => this.tone('triangle', f, f, 0.32, 0.2, i * 0.11));
   }
+
+  /** Broadcast-style cut/transition cue when entering replay or switching clips. */
+  replayCut() {
+    this.burst(1600, 1.4, 0.12, 0.24);
+    this.tone('triangle', 260, 540, 0.11, 0.12);
+  }
+
+  replayCrash(strength: number, boosted: boolean) {
+    const v = Math.min(1, 0.3 + strength * 0.16);
+    this.burst(700, 0.85, 0.3, v * 0.72);
+    this.tone('square', 95, 36, 0.34, v * 0.45);
+    if (boosted) this.burst(1500, 1.8, 0.38, v * 0.35, 0.03);
+  }
+
+  replayUnstick(kind: Adhesive) {
+    if (kind === 'hotglue') {
+      this.tone('sine', 280, 100, 0.22, 0.28);
+      this.burst(720, 1.1, 0.24, 0.2, 0.04);
+    } else {
+      this.tone('triangle', 1050, 360, 0.14, 0.26);
+      this.burst(2000, 1.6, 0.2, 0.3);
+    }
+  }
+
+  replayFall() {
+    this.tone('sine', 440, 72, 1.1, 0.24);
+    this.tone('triangle', 310, 56, 1.1, 0.1);
+  }
+
+  replayBump(surface: 'mug' | 'books' | 'prop', strength: number) {
+    const v = Math.min(0.5, 0.1 + strength * 0.09);
+    if (surface === 'mug') {
+      this.tone('sine', 960, 880, 0.36, v * 0.65);
+    } else if (surface === 'books') {
+      this.tone('triangle', 85, 42, 0.24, v);
+      this.burst(260, 1.1, 0.16, v * 0.65);
+    } else {
+      this.burst(1100, 2.5, 0.1, v * 0.7);
+    }
+  }
 }
 
 export const audio = new AudioSynth();
