@@ -4165,3 +4165,345 @@ input[type='range'] {
     display: none;
   }
 }
+
+/* How to play (guide for first-timers) ---------------------------------- */
+ruby rt {
+  font-size: 0.55em;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.howto-button {
+  flex: none;
+  border-color: var(--yellow);
+  color: #fef08a;
+  font-size: 16px;
+}
+
+.title-howto {
+  min-height: 50px;
+}
+
+.howto-overlay {
+  z-index: 40;
+  background: rgba(15, 23, 42, 0.72);
+}
+
+.howto-card {
+  width: min(100%, 520px);
+  gap: 12px;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.howto-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.howto-close {
+  min-height: 40px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: transparent;
+  font-size: 14px;
+}
+
+.howto-title {
+  font-family: var(--font-ui);
+  font-size: 28px;
+  color: var(--yellow);
+}
+
+.howto-stage {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 150px;
+  padding: 8px;
+  border-radius: 12px;
+  background: rgba(30, 41, 59, 0.9);
+}
+
+.howto-picture {
+  width: 100%;
+  max-width: 320px;
+  height: auto;
+}
+
+.howto-svg-point {
+  font: 800 22px var(--font-display);
+  fill: var(--yellow);
+  text-anchor: middle;
+}
+
+.howto-svg-arrow {
+  font-size: 16px;
+  fill: #e2e8f0;
+  text-anchor: middle;
+}
+
+.howto-svg-caption {
+  font: 700 14px var(--font-ui);
+  fill: #e2e8f0;
+  text-anchor: middle;
+}
+
+.howto-svg-dim {
+  fill: var(--muted);
+}
+
+.howto-svg-shine {
+  fill: var(--yellow);
+}
+
+.howto-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 18px;
+  line-height: 2;
+}
+
+.howto-body p {
+  margin: 0;
+}
+
+.howto-body b {
+  color: #fde68a;
+}
+
+.howto-body .keycap {
+  font-size: 15px;
+}
+
+.howto-list {
+  margin: 0;
+  padding-left: 1.2em;
+  font-size: 16px;
+  line-height: 1.9;
+}
+
+.howto-small {
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.howto-link {
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--accent);
+  border-radius: 9px;
+  background: transparent;
+  color: #a5f3fc;
+  font-size: 14px;
+}
+
+.howto-link:disabled {
+  border-color: var(--line);
+  color: var(--muted);
+  cursor: default;
+}
+
+.howto-keys {
+  display: flex;
+  gap: 28px;
+  padding: 8px 0;
+}
+
+.howto-keyset {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.howto-keyset-tag {
+  font: 700 16px var(--font-display);
+}
+
+.howto-keyset-p1 .howto-keyset-tag {
+  color: #fb7185;
+}
+
+.howto-keyset-p2 .howto-keyset-tag {
+  color: #22d3ee;
+}
+
+.howto-keygrid {
+  display: grid;
+  grid-template-columns: repeat(3, 40px);
+  gap: 4px;
+}
+
+.howto-keys .keycap {
+  min-width: 40px;
+  margin: 0;
+  padding: 7px 8px;
+  font-size: 16px;
+}
+
+.howto-choices {
+  display: grid;
+  width: 100%;
+  gap: 8px;
+}
+
+.howto-choice {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: rgba(148, 163, 184, 0.12);
+  font-size: 17px;
+}
+
+.howto-choice-icon {
+  font-size: 24px;
+}
+
+.howto-choice-pick {
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: rgba(239, 68, 68, 0.2);
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.howto-dots {
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+}
+
+.howto-dot {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  position: relative;
+}
+
+.howto-dot::after {
+  content: '';
+  position: absolute;
+  inset: 9px;
+  border-radius: 50%;
+  background: rgba(148, 163, 184, 0.4);
+}
+
+.howto-dot[aria-selected='true']::after {
+  background: var(--yellow);
+}
+
+.howto-nav .primary-button,
+.howto-nav .secondary-button {
+  flex: 1 1 0;
+  min-height: 52px;
+  font-size: 18px;
+}
+
+.howto-nav .secondary-button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+@media (max-height: 640px) {
+  .howto-stage {
+    min-height: 0;
+  }
+  .howto-picture {
+    max-width: 220px;
+  }
+  .howto-body {
+    font-size: 16px;
+    line-height: 1.8;
+  }
+}
+
+/* Practice hints during a first match ----------------------------------- */
+.hint-bubble {
+  position: absolute;
+  z-index: 12;
+  top: calc(84px + var(--safe-top));
+  left: 0;
+  right: 0;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: max-content;
+  max-width: calc(100vw - 16px);
+  padding: 8px 10px 8px 12px;
+  background: rgba(15, 23, 42, 0.9);
+  border: 2px solid var(--yellow);
+  border-radius: 14px;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.35);
+  pointer-events: none;
+  animation: banner-in 0.28s cubic-bezier(0.2, 0.9, 0.3, 1.2) both;
+}
+
+.hint-bubble.is-done {
+  border-color: #4ade80;
+}
+
+.hint-step {
+  font: 700 14px var(--font-mono);
+  color: var(--yellow);
+}
+
+.hint-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.hint-title {
+  font-size: 20px;
+  font-weight: 800;
+  line-height: 1.7;
+}
+
+.hint-how {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  font-size: 15px;
+  line-height: 1.8;
+  color: #e2e8f0;
+}
+
+.hint-how b {
+  margin-right: 4px;
+}
+
+.hint-how-p1 b {
+  color: #fb7185;
+}
+
+.hint-how-p2 b {
+  color: #22d3ee;
+}
+
+.hint-how .keycap {
+  font-size: 14px;
+  padding: 2px 7px;
+}
+
+.hint-skip {
+  min-height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: transparent;
+  font-size: 12px;
+  color: var(--muted);
+  pointer-events: auto;
+}

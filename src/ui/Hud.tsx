@@ -67,7 +67,7 @@ export function Scoreboard() {
   );
 }
 
-type ControlKind =
+export type ControlKind =
   | 'remote'
   | 'cpu'
   | 'vr'
@@ -85,7 +85,7 @@ type ControlKind =
   | 'keys-p2';
 
 /** What drives this car on this screen. A string, so the store selector stays stable. */
-function controlKind(s: GameState, player: PlayerId): ControlKind {
+export function controlKind(s: GameState, player: PlayerId): ControlKind {
   const online = s.online.status === 'on';
   const local = online ? s.online.seat === player : player === 'p1' || s.mode === 'pvp';
   if (!local) return online && s.online.humans[player] ? 'remote' : 'cpu';
