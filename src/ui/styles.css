@@ -4027,9 +4027,18 @@ input[type='range'] {
   pointer-events: none;
 }
 
+.replay-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+  width: min(92vw, calc((100vh - 32px - 12px - var(--replay-result-h)) * 16 / 9), 1140px);
+  --replay-result-h: 76px;
+}
+
 .replay-frame {
   position: relative;
-  width: min(92vw, calc(82vh * 16 / 9), 1140px);
+  width: 100%;
   aspect-ratio: 16 / 9;
   border: 3px solid rgba(248, 250, 252, 0.28);
   border-radius: 6px;
@@ -4118,31 +4127,86 @@ input[type='range'] {
   font-variant-numeric: tabular-nums;
 }
 
-.replay-bottombar {
-  position: absolute;
-  right: 16px;
-  bottom: 14px;
+.replay-result {
+  position: relative;
   display: flex;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: space-between;
+  gap: 12px 20px;
+  flex-wrap: wrap;
+  min-height: var(--replay-result-h);
+  padding: 10px 16px;
+  border: 2px solid rgba(248, 250, 252, 0.2);
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.92);
+  pointer-events: auto;
 }
 
-.replay-skip {
-  min-height: 40px;
-  padding: 0 18px;
-  border-radius: 999px;
-  border: 1px solid rgba(248, 250, 252, 0.35);
-  background: rgba(15, 23, 42, 0.86);
-  color: var(--text);
-  font-family: var(--font-ui);
-  font-size: 14px;
-  font-weight: 700;
-  backdrop-filter: blur(6px);
+.replay-result.winner-p1 {
+  border-color: var(--primary);
 }
 
-.replay-skip:hover {
-  background: rgba(30, 41, 59, 0.96);
-  border-color: rgba(248, 250, 252, 0.6);
+.replay-result.winner-p2 {
+  border-color: var(--accent);
+}
+
+.replay-result-text {
+  display: flex;
+  align-items: baseline;
+  gap: 16px;
+  min-width: 0;
+}
+
+.replay-winner {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: clamp(24px, 5vw, 38px);
+  line-height: 1.1;
+  white-space: nowrap;
+}
+
+.replay-result.winner-p1 .replay-winner {
+  color: #fb7185;
+}
+
+.replay-result.winner-p2 .replay-winner {
+  color: #22d3ee;
+}
+
+.replay-score {
+  font-size: clamp(22px, 4.4vw, 32px);
+  gap: 10px;
+}
+
+.replay-actions {
+  display: flex;
+  gap: 10px;
+  margin-left: auto;
+}
+
+.replay-actions .primary-button,
+.replay-actions .secondary-button {
+  width: auto;
+  min-width: 132px;
+  margin: 0;
+}
+
+@media (max-width: 560px) {
+  .replay-stack {
+    --replay-result-h: 128px;
+  }
+  .replay-result {
+    justify-content: center;
+  }
+  .replay-actions {
+    margin-left: 0;
+    width: 100%;
+  }
+  .replay-actions .primary-button,
+  .replay-actions .secondary-button {
+    flex: 1;
+    min-width: 0;
+  }
 }
 
 @keyframes replay-pulse {

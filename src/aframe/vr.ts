@@ -203,9 +203,16 @@ function panelContent(s: GameState) {
     sub = 'A / X: 再開　　B / Y: タイトルへ';
   } else if (s.replay) {
     const label = s.replay.kind === 'part-break' ? '部品破損' : s.replay.kind === 'heavy-crash' ? '激突！' : '決着の瞬間';
-    main = s.replay.clipCount > 1 ? `REPLAY ${s.replay.clipIndex + 1}/${s.replay.clipCount}` : 'REPLAY';
-    sub = `${label}　　A / X: 結果を見る`;
-    color = s.replay.kind === 'decisive' ? '#FACC15' : '#FB7185';
+    const replayTag = s.replay.clipCount > 1 ? `REPLAY ${s.replay.clipIndex + 1}/${s.replay.clipCount}` : 'REPLAY';
+    if (s.winner) {
+      main = `${name(s.winner)} WIN!  ${s.scores.p1} - ${s.scores.p2}`;
+      color = COLORS[s.winner];
+      sub = `${replayTag} ${label}　　A / X: リマッチ　　B / Y: タイトルへ`;
+    } else {
+      main = replayTag;
+      sub = `${label}　　A / X: リマッチ　　B / Y: タイトルへ`;
+      color = s.replay.kind === 'decisive' ? '#FACC15' : '#FB7185';
+    }
   } else if (s.phase === 'finished' && s.winner) {
     main = `${name(s.winner)} WIN!`;
     color = COLORS[s.winner];

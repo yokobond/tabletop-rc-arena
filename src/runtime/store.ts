@@ -342,16 +342,21 @@ input.captureKeys = isRunning;
 input.onPauseKey = () => togglePause();
 
 export const replayHooks: {
-  skip: ((immediate?: boolean) => void) | null;
   clear: (() => void) | null;
-} = { skip: null, clear: null };
+} = { clear: null };
+
+/** Ignore result-button input this soon after the replay opens (keys still held from the match). */
+const REPLAY_INPUT_GUARD_MS = 600;
+let replayOpenedAt = 0;
 
 export function setReplayState(replay: ReplayStatus | null) {
+  if (replay && !state.replay) replayOpenedAt = performance.now();
   emit({ replay });
 }
 
-export function skipReplay(immediate = false) {
-  replayHooks.skip?.(immediate);
+/** True once the replay has been open long enough to accept the result shortcuts (Enter / Space / VR buttons). */
+export function replayAcceptsInput() {
+  return state.replay === null || performance.now() - replayOpenedAt >= REPLAY_INPUT_GUARD_MS;
 }
 
 export function startMatch() {
@@ -897,13 +902,16 @@ function exitVrToTitle() {
 /** A / X button. */
 export function vrPrimaryAction() {
   if (state.paused) togglePause();
-  else if (state.replay) skipReplay(false);
-  else if (state.phase === 'finished') startMatch();
+  else if (state.replay) {
+    if (replayAcceptsInput()) startMatch();
+  } else if (state.phase === 'finished') startMatch();
 }
 
 /** B / Y button. */
 export function vrSecondaryAction() {
-  if (state.paused || state.phase === 'finished') exitVrToTitle();
+  if (state.replay && !state.paused) {
+    if (replayAcceptsInput()) exitVrToTitle();
+  } else if (state.paused || state.phase === 'finished') exitVrToTitle();
   else if (RUNNING.includes(state.phase)) togglePause();
 }
 

@@ -9,7 +9,7 @@ import {
   playerName,
   setEditing,
   setSettingsOpen,
-  skipReplay,
+  replayAcceptsInput,
   startMatch,
   togglePause,
   useGame,
@@ -136,13 +136,16 @@ const REPLAY_LABELS: Record<ReplayClipKind, string> = {
 export function ReplayInsert() {
   const replay = useGame((s) => s.replay);
   const paused = useGame((s) => s.paused);
+  const winner = useGame((s) => s.winner);
+  const scores = useGame((s) => s.scores);
+  const winnerName = useGame((s) => (s.winner ? playerName(s, s.winner) : ''));
 
   useEffect(() => {
     if (!replay || paused) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.code === 'Space' || e.code === 'Enter') {
         e.preventDefault();
-        skipReplay(false);
+        if (!e.repeat && replayAcceptsInput()) startMatch();
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -155,24 +158,41 @@ export function ReplayInsert() {
 
   return (
     <div className="replay-insert" role="region" aria-label="ハイライトリプレイ">
-      <div className="replay-frame">
-        <div id="replay-viewport" className="replay-viewport" />
-        {replay.cutFlash > 0.02 && <div className="replay-flash" style={{ opacity: replay.cutFlash * 0.65 }} />}
-        <div className="replay-topbar">
-          <span className={`replay-badge is-${replay.kind}`}>
-            <span className="replay-dot" aria-hidden="true" />
-            {badgeText}
-          </span>
-          {replay.clipCount > 1 && (
-            <span className="replay-counter">
-              {replay.clipIndex + 1} / {replay.clipCount}
+      <div className="replay-stack">
+        <div className="replay-frame">
+          <div id="replay-viewport" className="replay-viewport" />
+          {replay.cutFlash > 0.02 && <div className="replay-flash" style={{ opacity: replay.cutFlash * 0.65 }} />}
+          <div className="replay-topbar">
+            <span className={`replay-badge is-${replay.kind}`}>
+              <span className="replay-dot" aria-hidden="true" />
+              {badgeText}
             </span>
-          )}
+            {replay.clipCount > 1 && (
+              <span className="replay-counter">
+                {replay.clipIndex + 1} / {replay.clipCount}
+              </span>
+            )}
+          </div>
         </div>
-        <div className="replay-bottombar">
-          <button type="button" className="replay-skip" onClick={() => skipReplay(true)}>
-            結果を見る
-          </button>
+        <div className={`replay-result${winner ? ` winner-${winner}` : ''}`}>
+          {winner && (
+            <div className="replay-result-text">
+              <h2 className="replay-winner">{winnerName} WIN!</h2>
+              <p className="replay-score final-score">
+                <span className="score-p1">{scores.p1}</span>
+                <span className="final-dash">-</span>
+                <span className="score-p2">{scores.p2}</span>
+              </p>
+            </div>
+          )}
+          <div className="replay-actions">
+            <button type="button" className="primary-button" onClick={startMatch}>
+              リマッチ
+            </button>
+            <button type="button" className="secondary-button" onClick={backToTitle}>
+              設定を変える
+            </button>
+          </div>
         </div>
       </div>
     </div>
