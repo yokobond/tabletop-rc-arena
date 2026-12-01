@@ -899,7 +899,6 @@ AFRAME.registerComponent('rc-car-physics', {
 // ---------------------------------------------------------------------------
 // sumo-arena-manager: owns the fixed-step loop and routes events.
 // ---------------------------------------------------------------------------
-const SKIP_GUARD_SECONDS = 0.4;
 const VR_FILL_LIGHT_INTENSITY = 9;
 let activeManager: any = null;
 
@@ -1001,14 +1000,12 @@ AFRAME.registerComponent('sumo-arena-manager', {
     this.vrScreen = null;
 
     activeManager = this;
-    replayHooks.skip = (immediate) => this.skipReplay(immediate);
     replayHooks.clear = () => this.clearReplay();
     input.attach(window);
     audio.setMuted(!getState().sound);
   },
   remove(this: any) {
     if (activeManager === this) activeManager = null;
-    replayHooks.skip = null;
     replayHooks.clear = null;
     this.vrRenderTarget?.dispose?.();
     if (this.vrScreen?.parent) this.vrScreen.parent.remove(this.vrScreen);
@@ -1042,11 +1039,6 @@ AFRAME.registerComponent('sumo-arena-manager', {
   finishReplay(this: any) {
     this.cancelReplay();
     audio.win();
-  },
-  skipReplay(this: any, immediate = false) {
-    if (!this.player) return;
-    if (!immediate && this.player.elapsedReal < SKIP_GUARD_SECONDS) return;
-    this.finishReplay();
   },
   startReplayMontage(this: any, winner: PlayerId) {
     const engine = getEngine();
