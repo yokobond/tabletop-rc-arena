@@ -3185,6 +3185,32 @@ input[type='range'] {
   color: #b91c1c;
 }
 
+.pm-note {
+  flex-basis: 100%;
+  font-size: 13px;
+  font-weight: 700;
+  color: #92400e;
+}
+
+.pm-stl-hint {
+  flex-basis: 100%;
+  font-size: 12px;
+  color: var(--g-soft);
+}
+
+.pm-file-look {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.pm-colors[hidden] {
+  display: none;
+}
+
 .pm-shapes button:disabled {
   opacity: 0.4;
   cursor: not-allowed;

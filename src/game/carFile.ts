@@ -10,8 +10,8 @@ import { decodeMesh, meshIdOf } from './stlMesh';
 export const CAR_NAME_LIMIT = 24;
 const FORMAT = 'rc-sumo-car';
 const VERSION = 1;
-/** Far above any look (1500 triangles), and still quick to check. */
-const MAX_MESH_CHARS = 200_000;
+/** Far above any look (1500 triangles and a picture of at most 128 KB), and still quick to check. */
+const MAX_MESH_CHARS = 300_000;
 const MAX_FILE_MESHES = MAX_PIECES;
 const BASE64 = /^[A-Za-z0-9+/]+=*$/;
 

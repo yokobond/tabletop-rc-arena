@@ -1,7 +1,8 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { designMass, type CarDesign } from '../game/bodyParts';
 import type { PlayerId } from '../game/types';
 import { designThumbnail } from '../aframe/garageView';
+import { onPicture, pictureVersion } from '../aframe/pieceMeshes';
 import { MAX_SAVED_CARS, type SavedCar } from '../runtime/designStorage';
 import type { OnlinePeerCar } from '../runtime/store';
 import { CarNameDialog } from './CarNameDialog';
@@ -84,15 +85,17 @@ export function CarLibrary({
   const [naming, setNaming] = useState<Naming>(null);
   const [confirmDelete, setConfirmDelete] = useState<SavedCar | null>(null);
 
-  const currentThumb = useMemo(() => designThumbnail(design, player, false), [design, player]);
+  // Pictures of cars are taken again when a part's own picture (from an OBJ file) is ready.
+  const pictures = useSyncExternalStore(onPicture, pictureVersion);
+  const currentThumb = useMemo(() => designThumbnail(design, player, false), [design, player, pictures]);
   const savedThumbs = useMemo(
     () => Object.fromEntries(savedCars.map((c) => [c.id, designThumbnail(c.design, player, true)])),
-    [savedCars, player],
+    [savedCars, player, pictures],
   );
   const sharedPeers = useMemo(() => peerCars.filter((p): p is SharedPeer => p.shared && p.design !== null), [peerCars]);
   const peerThumbs = useMemo(
     () => Object.fromEntries(sharedPeers.map((p) => [p.seat, designThumbnail(p.design, p.seat, false)])),
-    [sharedPeers],
+    [sharedPeers, pictures],
   );
 
   const detailCar = detail?.kind === 'saved' ? (savedCars.find((c) => c.id === detail.id) ?? null) : null;

@@ -9,7 +9,7 @@ import type { Assembly } from '../game/assembly';
 import type { PointerRay, PointerTarget, SurfaceHit } from '../game/placement';
 import type { PlayerId } from '../game/types';
 import { THREE } from './helpers';
-import { buildBaseMesh, buildBondMesh, buildPieceMesh, placedPiece } from './pieceMeshes';
+import { buildBaseMesh, buildBondMesh, buildPieceMesh, placedPiece, waitsForPicture } from './pieceMeshes';
 
 export type { SurfaceHit };
 
@@ -573,7 +573,8 @@ export function pieceThumbnail(type: PartType, player: PlayerId, keep = true) {
   if (spec.lying) g.rotation.set(Math.PI / 2, 0, -Math.PI / 4);
   else if (spec.shape.kind === 'box') g.rotation.y = -Math.PI / 4;
   const url = snapshot(g);
-  if (keep) thumbs.set(key, url);
+  // Without its picture yet: taken again once it is ready (see `pictureVersion`).
+  if (keep && !waitsForPicture(g)) thumbs.set(key, url);
   return url;
 }
 
@@ -586,7 +587,7 @@ export function assemblyThumbnail(assembly: Assembly, player: PlayerId) {
   for (const piece of assembly.pieces) g.add(placedPiece(piece, player));
   g.rotation.y = -Math.PI / 4;
   const url = snapshot(g);
-  thumbs.set(key, url);
+  if (!waitsForPicture(g)) thumbs.set(key, url);
   return url;
 }
 
@@ -605,6 +606,6 @@ export function designThumbnail(design: CarDesign, player: PlayerId, keep = true
     if (bond) g.add(buildBondMesh(bond));
   }
   const url = snapshot(g);
-  if (keep) thumbs.set(key, url);
+  if (keep && !waitsForPicture(g)) thumbs.set(key, url);
   return url;
 }

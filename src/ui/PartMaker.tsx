@@ -4,8 +4,9 @@ import {
   bakeMesh,
   bestFit,
   fitShapes,
+  hasLook,
   measureMesh,
-  readStl,
+  plainMesh,
   StlError,
   thinMesh,
   unbakeMesh,
@@ -16,6 +17,7 @@ import {
 } from '../game/stlMesh';
 import type { PlayerId } from '../game/types';
 import { addMesh, meshFor } from '../runtime/meshStore';
+import { MAX_FILE_BYTES, readModelFiles } from '../runtime/modelFiles';
 import { exportParts } from '../runtime/partFiles';
 import { PartView } from './PartView';
 
@@ -30,6 +32,8 @@ interface StlDraft {
   measure: MeshMeasure;
   /** Its longest side, in the same units. */
   longest: number;
+  /** It has colors or a picture of its own. */
+  colored: boolean;
 }
 
 /**
@@ -54,16 +58,14 @@ interface OwnShape {
 }
 
 /**
- * What the STL picker offers. iPadOS and iOS gray out a file whose type they cannot match to
- * `accept`, and they know no type for .stl: there any file may be picked, and one that is no STL
- * is turned away once read.
+ * What the STL / OBJ picker offers (several files at once: an OBJ with its MTL and pictures, or a zip). iPadOS and iOS gray out a file whose type they cannot match to
+ * `accept`, and they know no type for .stl or .obj: there any file may be picked, and one that is
+ * neither is turned away once read.
  */
 const APPLE_TOUCH =
   typeof navigator !== 'undefined' && (/iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
-const STL_ACCEPT = APPLE_TOUCH ? undefined : '.stl,model/stl,application/sla';
+const STL_ACCEPT = APPLE_TOUCH ? undefined : '.stl,.obj,.mtl,.zip,.png,.jpg,.jpeg,.webp,model/stl,application/sla,model/obj,application/zip,image/*';
 
-/** Bigger files are not even opened. */
-const MAX_FILE_BYTES = 160 * 1024 * 1024;
 /** A guess at its weight: printed in PLA (1.24 g/cm³), a quarter filled in. */
 const PRINTED_DENSITY = 1240 * 0.25;
 
@@ -102,6 +104,8 @@ interface Draft {
   color: string;
   /** From an STL file: then `size` is how long its longest side is, and the shape is fitted to it. */
   stl: StlDraft | null;
+  /** Its look keeps the file's own colors and picture (rather than the part's one color). */
+  fileLook: boolean;
   size: number;
   /** The shape the player chose over the fitted one. */
   pick: FitKind | null;
@@ -113,7 +117,7 @@ const SIDE_CM = [MADE_LIMITS.side[0] * 100, MADE_LIMITS.side[1] * 100] as const;
 const ACROSS_CM = [MADE_LIMITS.radius[0] * 200, MADE_LIMITS.radius[1] * 200] as const;
 const GRAMS = [MADE_LIMITS.mass[0] * 1000, MADE_LIMITS.mass[1] * 1000] as const;
 
-const NEW_DRAFT: Draft = { name: '', shape: 'box', w: 8, h: 4, d: 6, across: 5, long: 10, grams: 40, color: '#3B82F6', stl: null, size: 10, pick: null, own: null };
+const NEW_DRAFT: Draft = { name: '', shape: 'box', w: 8, h: 4, d: 6, across: 5, long: 10, grams: 40, color: '#3B82F6', stl: null, fileLook: true, size: 10, pick: null, own: null };
 
 const cm = (v: number) => Math.round(v * 1000) / 10;
 const clamp = (v: number, [lo, hi]: readonly [number, number]) => Math.min(hi, Math.max(lo, v));
@@ -140,7 +144,7 @@ function draftOf(part: MadePart): Draft {
       turn: part.turn ?? [0, 0, 0],
       mine: false,
     };
-    return { ...draft, shape: s.kind, stl: { file: '', mesh, measure, longest }, size, pick: s.kind, own };
+    return { ...draft, shape: s.kind, stl: { file: '', mesh, measure, longest, colored: hasLook(mesh) }, size, pick: s.kind, own };
   }
   const s = part.shape;
   if (s.kind === 'box') return { ...draft, shape: 'box', w: cm(s.size[0]), h: cm(s.size[1]), d: cm(s.size[2]) };
@@ -168,8 +172,8 @@ function partOf(d: Draft): Made {
     if (!kind) return { part: null, fits, best, kind };
     const fit = d.own ? ownFit(d.own, scale) : fits[kind]!;
     const tilt = d.own?.kind === 'box' ? d.own.turn : undefined;
-    const { bytes, lying } = bakeMesh(d.stl.mesh, scale, fit, tilt);
-    const part = readMadePart({ name: d.name.trim() || d.stl.file || 'STLの部品', shape: fit.shape, mass: d.grams / 1000, color: d.color, mesh: addMesh(bytes), lying, turn: tilt });
+    const { bytes, lying } = bakeMesh(d.fileLook ? d.stl.mesh : plainMesh(d.stl.mesh), scale, fit, tilt);
+    const part = readMadePart({ name: d.name.trim() || d.stl.file || 'ファイルの部品', shape: fit.shape, mass: d.grams / 1000, color: d.color, mesh: addMesh(bytes), lying, turn: tilt });
     return { part, fits, best, kind };
   }
   return { part: plainPart(d, name) };
@@ -227,27 +231,30 @@ function shapeWords(shape: PieceShape) {
 }
 
 const STL_PROBLEM: Record<string, string> = {
-  'too-big': 'STLファイルが大きすぎます。三角形300万こまでのファイルにしてください。',
-  empty: 'STLファイルに形が入っていませんでした。',
-  unreadable: 'STLファイルを読めませんでした。',
+  'too-big': 'ファイルが大きすぎます。三角形300万こまでのファイルにしてください。',
+  empty: 'ファイルに形が入っていませんでした。',
+  unreadable: 'STL・OBJファイルとして読めませんでした。',
 };
 
-/** An STL file made ready for the maker: thinned, measured, and a size and weight to start from. */
-async function readStlFile(file: File): Promise<Pick<Draft, 'stl' | 'size' | 'grams' | 'pick' | 'own'>> {
-  if (file.size > MAX_FILE_BYTES) throw new StlError('too-big');
-  const full = readStl(await file.arrayBuffer());
+/**
+ * An STL or OBJ file (with the MTL file and pictures picked with it, or in a zip) made ready for
+ * the maker: thinned, measured, and a size and weight to start from.
+ */
+async function readStlFile(files: File[]): Promise<Pick<Draft, 'stl' | 'size' | 'grams' | 'pick' | 'own' | 'fileLook'> & { missing: string[] }> {
+  if (files.some((f) => f.size > MAX_FILE_BYTES)) throw new StlError('too-big');
+  const { name: fileName, mesh: full, missing } = await readModelFiles(files);
   const measure = measureMesh(full);
   const mesh = thinMesh(full);
   const longest = Math.max(...measure.size);
-  // STL files are in millimeters, nearly always; a tiny one is taken to be in meters.
+  // STL files are in millimeters, nearly always, and OBJ files often are; a tiny one is taken to be in meters.
   const inMm = longest / 10;
   const size = clamp(Math.round((inMm >= 1 || longest * 100 > 30 ? inMm : longest * 100) * 2) / 2, SIDE_CM);
   const scale = size / 100 / longest;
   const [x, y, z] = measure.size.map((v) => v * scale);
   const volume = measure.volume > 0 ? measure.volume * scale ** 3 : x * y * z * 0.3;
   const grams = clamp(Math.round((volume * PRINTED_DENSITY * 1000) / 5) * 5, GRAMS);
-  const name = file.name.replace(/\.stl$/i, '').trim().slice(0, MADE_LIMITS.name);
-  return { stl: { file: name, mesh, measure, longest }, size, grams, pick: null, own: null };
+  const name = fileName.trim().slice(0, MADE_LIMITS.name);
+  return { stl: { file: name, mesh, measure, longest, colored: hasLook(mesh) }, size, grams, pick: null, own: null, fileLook: true, missing };
 }
 
 interface Props {
@@ -272,6 +279,7 @@ export function PartMaker({ player, editing, onSave, onDelete, onClose }: Props)
   const set = <K extends keyof Draft>(key: K, value: Draft[K]) => setDraft((d) => ({ ...d, [key]: value }));
   const [reading, setReading] = useState(false);
   const [problem, setProblem] = useState('');
+  const [note, setNote] = useState('');
   const [tuning, setTuning] = useState(false);
 
   // The shape it bumps with as the player may change it: their own, or the one it has now.
@@ -301,15 +309,17 @@ export function PartMaker({ player, editing, onSave, onDelete, onClose }: Props)
     tune({ center });
   };
 
-  const loadStl = async (file: File | undefined) => {
-    if (!file) return;
+  const loadStl = async (files: File[]) => {
+    if (files.length === 0) return;
     setReading(true);
     setProblem('');
+    setNote('');
     // Let "よみこみ中" show before a big file holds the page up.
     await new Promise((resolve) => setTimeout(resolve, 30));
     try {
-      const read = await readStlFile(file);
+      const { missing, ...read } = await readStlFile(files);
       setDraft((d) => ({ ...d, ...read, name: d.name.trim() ? d.name : read.stl!.file }));
+      if (missing.length) setNote(`${missing.join('、')} が見つからなかったので、その色やもようは使えませんでした。OBJ といっしょに選ぶか、zip にまとめて選んでください。`);
     } catch (err) {
       console.error(err);
       setProblem(STL_PROBLEM[err instanceof StlError ? err.problem : 'unreadable']);
@@ -369,30 +379,44 @@ export function PartMaker({ player, editing, onSave, onDelete, onClose }: Props)
                 <>
                   <span className="pm-stl-file">
                     <FileIcon />
-                    {stl.file || 'STLの形'}
+                    {stl.file || 'ファイルの形'}
                   </span>
-                  <button type="button" className="g-button" onClick={() => setDraft((d) => ({ ...d, stl: null }))}>
-                    STLをやめる
+                  <button
+                    type="button"
+                    className="g-button"
+                    onClick={() => {
+                      setNote('');
+                      setDraft((d) => ({ ...d, stl: null }));
+                    }}
+                  >
+                    ファイルの形をやめる
                   </button>
                 </>
               ) : (
                 <label className={`g-button pm-stl-load${reading ? ' pm-busy' : ''}`}>
                   <FileIcon />
-                  {reading ? 'よみこみ中…' : 'STLファイルからつくる'}
+                  {reading ? 'よみこみ中…' : 'STL・OBJファイルからつくる'}
                   <input
                     type="file"
                     accept={STL_ACCEPT}
+                    multiple
                     disabled={reading}
                     onChange={(e) => {
-                      void loadStl(e.target.files?.[0]);
+                      void loadStl([...(e.target.files ?? [])]);
                       e.target.value = '';
                     }}
                   />
                 </label>
               )}
+              {!stl && !problem && !reading && <span className="pm-stl-hint">OBJ の色・もようは、.mtl と画像もいっしょに選ぶか、zip にまとめて選んでね</span>}
               {problem && (
                 <span className="pm-problem" role="alert">
                   {problem}
+                </span>
+              )}
+              {stl && note && (
+                <span className="pm-note" role="status">
+                  {note}
                 </span>
               )}
             </div>
@@ -504,7 +528,13 @@ export function PartMaker({ player, editing, onSave, onDelete, onClose }: Props)
               {!stl && draft.shape === 'ball' && slider('across', 'ふとさ', ACROSS_CM, 0.5, 'cm')}
               {slider('grams', 'おもさ', GRAMS, 5, 'g')}
             </div>
-            <div className="pm-colors" role="radiogroup" aria-label="いろ">
+            {stl?.colored && (
+              <label className="pm-file-look">
+                <input type="checkbox" checked={draft.fileLook} onChange={(e) => set('fileLook', e.target.checked)} />
+                ファイルの色・もようを使う
+              </label>
+            )}
+            <div className="pm-colors" role="radiogroup" aria-label="いろ" hidden={!!stl?.colored && draft.fileLook}>
               {COLORS.map(([c, name]) => (
                 <button key={c} type="button" role="radio" aria-checked={draft.color === c} aria-label={name} title={name} style={{ background: c }} onClick={() => set('color', c)} />
               ))}
