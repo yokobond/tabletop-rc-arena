@@ -126,8 +126,9 @@ export function buildPieceMesh(type: PartType | PieceKind, player: PlayerId) {
       break;
     }
     case 'made': {
-      const look = typeof type === 'object' && type.made?.mesh ? lookGeometry(type.made.mesh) : null;
-      if (look) mesh(g, look, mat(spec.color ?? '#94A3B8', 0.55, 0, { flatShading: true, side: THREE.DoubleSide }));
+      const lookId = typeof type === 'object' ? type.made?.mesh : undefined;
+      const look = lookId ? lookGeometry(lookId) : null;
+      if (look) mesh(g, look, lookMaterial(lookId!) ?? mat(spec.color ?? '#94A3B8', 0.55, 0, { flatShading: true, side: THREE.DoubleSide }));
       else buildMadeMesh(g, spec.shape, spec.color ?? '#94A3B8');
       break;
     }
@@ -136,23 +137,109 @@ export function buildPieceMesh(type: PartType | PieceKind, player: PlayerId) {
 }
 
 const lookGeometries = new Map<string, any>();
+const lookMaterials = new Map<string, any>();
 
-/** The look of a part made from an STL file, or null while it has not arrived (its plain shape stands in). */
+/** Goes up whenever a look's picture is ready: pictures taken of parts without it can be taken again. */
+let pictures = 0;
+const pictureListeners = new Set<() => void>();
+export const pictureVersion = () => pictures;
+export function onPicture(listener: () => void) {
+  pictureListeners.add(listener);
+  return () => {
+    pictureListeners.delete(listener);
+  };
+}
+
+/** Whether something in the group still waits for its picture (a snapshot of it now would be without). */
+export function waitsForPicture(g: any) {
+  let waiting = false;
+  g.traverse((o: any) => {
+    if (o.material?.userData?.pictureLoading) waiting = true;
+  });
+  return waiting;
+}
+/** The maker makes a new look at every slider step: only the latest few are kept. */
+const KEPT_LOOKS = 48;
+
+function keepFew(cache: Map<string, any>) {
+  if (cache.size < KEPT_LOOKS) return;
+  const [id, old] = cache.entries().next().value!;
+  cache.delete(id);
+  old?.map?.dispose?.();
+  old?.dispose?.();
+}
+
+/** The look of a part made from an STL or OBJ file, or null while it has not arrived (its plain shape stands in). */
 function lookGeometry(id: string) {
   let geometry = lookGeometries.get(id);
   if (geometry) return geometry;
-  // The maker makes a new look at every slider step: only the latest few are kept.
-  if (lookGeometries.size >= 48) lookGeometries.delete(lookGeometries.keys().next().value!);
+  keepFew(lookGeometries);
   const look = meshFor(id);
   if (!look) return null;
   const indexed = new THREE.BufferGeometry();
   indexed.setAttribute('position', new THREE.BufferAttribute(look.pos, 3));
+  if (look.col) {
+    // Colors are written as seen; three.js lights in linear color.
+    const col = new Float32Array(look.col.length);
+    const c = new THREE.Color();
+    for (let i = 0; i < col.length; i += 3) {
+      c.setRGB(look.col[i] / 255, look.col[i + 1] / 255, look.col[i + 2] / 255, THREE.SRGBColorSpace);
+      col[i] = c.r;
+      col[i + 1] = c.g;
+      col[i + 2] = c.b;
+    }
+    indexed.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  }
+  if (look.uv && look.texture) indexed.setAttribute('uv', new THREE.BufferAttribute(look.uv, 2));
   indexed.setIndex(new THREE.BufferAttribute(look.idx, 1));
   // Facets, not smoothed: a thinned mesh looks better cut than melted.
   geometry = indexed.toNonIndexed();
   geometry.computeVertexNormals();
   lookGeometries.set(id, geometry);
   return geometry;
+}
+
+/**
+ * The material of a look with its own colors or picture, or null for one drawn in the part's
+ * color. The picture is decoded in the background and put on when it is ready.
+ */
+function lookMaterial(id: string) {
+  const known = lookMaterials.get(id);
+  if (known !== undefined) return known;
+  const look = meshFor(id);
+  if (!look) return null;
+  const hasPicture = !!(look.uv && look.texture);
+  if (!look.col && !hasPicture) {
+    lookMaterials.set(id, null);
+    return null;
+  }
+  keepFew(lookMaterials);
+  const material = new THREE.MeshStandardMaterial({ color: '#FFFFFF', roughness: 0.6, metalness: 0, vertexColors: !!look.col, flatShading: true, side: THREE.DoubleSide });
+  if (hasPicture) {
+    material.userData.pictureLoading = true;
+    const png = look.texture![0] === 0x89;
+    const url = URL.createObjectURL(new Blob([look.texture! as BlobPart], { type: png ? 'image/png' : 'image/jpeg' }));
+    const image = new Image();
+    image.onload = () => {
+      URL.revokeObjectURL(url);
+      const texture = new THREE.Texture(image);
+      texture.colorSpace = THREE.SRGBColorSpace;
+      texture.anisotropy = 4;
+      texture.needsUpdate = true;
+      material.map = texture;
+      material.needsUpdate = true;
+      material.userData.pictureLoading = false;
+      pictures++;
+      for (const listener of pictureListeners) listener();
+    };
+    image.onerror = () => {
+      URL.revokeObjectURL(url);
+      material.userData.pictureLoading = false;
+    };
+    image.src = url;
+  }
+  lookMaterials.set(id, material);
+  return material;
 }
 
 /** Red lines around the shape a part bumps with, drawn through the part (the maker shows it over an STL look). */

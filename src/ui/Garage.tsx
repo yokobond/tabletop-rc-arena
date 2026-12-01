@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   ADHESIVES,
   ADHESIVE_LABEL,
@@ -53,6 +53,7 @@ import {
 } from '../game/placement';
 import type { PlayerId } from '../game/types';
 import { GarageView, assemblyThumbnail, pieceThumbnail } from '../aframe/garageView';
+import { onPicture, pictureVersion } from '../aframe/pieceMeshes';
 import {
   MAX_ASSEMBLIES,
   MAX_MADE_PARTS,
@@ -224,8 +225,10 @@ export function Garage() {
   live.current = { design, tool, selected };
 
   const thumbs = useMemo(() => Object.fromEntries(PIECES.map((p) => [p.kind, pieceThumbnail({ kind: p.kind }, slot)])), [slot]);
-  const madeThumbs = useMemo(() => Object.fromEntries(made.map((m) => [m.id, pieceThumbnail({ kind: 'made', made: m.part }, slot)])), [made, slot]);
-  const asmThumbs = useMemo(() => Object.fromEntries(assemblies.map((a) => [a.id, assemblyThumbnail(a.assembly, slot)])), [assemblies, slot]);
+  // Pictures of parts are taken again when a part's own picture (from an OBJ file) is ready.
+  const pictures = useSyncExternalStore(onPicture, pictureVersion);
+  const madeThumbs = useMemo(() => Object.fromEntries(made.map((m) => [m.id, pieceThumbnail({ kind: 'made', made: m.part }, slot)])), [made, slot, pictures]);
+  const asmThumbs = useMemo(() => Object.fromEntries(assemblies.map((a) => [a.id, assemblyThumbnail(a.assembly, slot)])), [assemblies, slot, pictures]);
 
   const setCarId = (id: string | null) => {
     setCarIdState(id);
@@ -405,7 +408,6 @@ export function Garage() {
     setNameHint('');
     setNote({ ok: true, text: HINT_START });
     // Only when the car changes, not when this car's saved body does.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [slot]);
 
   const isOverTray = (clientX: number, clientY: number) => {

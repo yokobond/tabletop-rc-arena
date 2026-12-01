@@ -1,10 +1,12 @@
 /**
  * Sample STL files for trying the part maker (public/samples/): binary STL, millimeters, Z up as
- * 3D printers expect. Run from the repository root to make them again:
+ * 3D printers expect. Two samples are Wavefront OBJ (text, millimeters, Y up) with colors: a cone
+ * with a color on each corner, and a dice with an MTL file and a picture, packed in a zip. Run from the repository root to make them again:
  *
  *   node scripts/make-sample-stls.mjs
  */
 import { writeFileSync } from 'node:fs';
+import { deflateRawSync, deflateSync } from 'node:zlib';
 import { join } from 'node:path';
 
 const out = process.argv[2] ?? 'public/samples';
@@ -26,6 +28,160 @@ function save(name, tris) {
   });
   writeFileSync(join(out, name), buf);
   console.log(name, tris.length, 'triangles', buf.length, 'bytes');
+}
+
+/** Parts of triangles (Z up), each with its color, as a Wavefront OBJ: a color on each corner, Y up. */
+function saveObj(name, parts) {
+  const ids = new Map();
+  const vs = [];
+  const fs = [];
+  for (const { tris, color } of parts) {
+    const rgb = color.map((c) => c.toFixed(3)).join(' ');
+    for (const t of tris) {
+      const refs = t.map(([x, y, z]) => {
+        const key = `${x.toFixed(4)} ${z.toFixed(4)} ${(-y).toFixed(4)} ${rgb}`;
+        if (!ids.has(key)) {
+          ids.set(key, ids.size + 1);
+          vs.push(`v ${key}`);
+        }
+        return ids.get(key);
+      });
+      fs.push(`f ${refs.join(' ')}`);
+    }
+  }
+  const text = `# sample ${name} (millimeters, Y up, a color on each corner)\no ${name.replace(/\.obj$/, '')}\n${vs.join('\n')}\n${fs.join('\n')}\n`;
+  writeFileSync(join(out, name), text);
+  console.log(name, fs.length, 'triangles', Buffer.byteLength(text), 'bytes');
+}
+
+const CRC = Array.from({ length: 256 }, (_, n) => {
+  let c = n;
+  for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+  return c >>> 0;
+});
+function crc32(buf) {
+  let c = 0xffffffff;
+  for (const b of buf) c = CRC[(c ^ b) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+/** An RGB picture (`px(x, y)` gives [r, g, b]) as PNG bytes. */
+function png(width, height, px) {
+  const raw = Buffer.alloc((width * 3 + 1) * height);
+  for (let y = 0; y < height; y++)
+    for (let x = 0; x < width; x++) {
+      const at = y * (width * 3 + 1) + 1 + x * 3;
+      const [r, g, b] = px(x, y);
+      raw[at] = r;
+      raw[at + 1] = g;
+      raw[at + 2] = b;
+    }
+  const chunk = (type, data) => {
+    const head = Buffer.alloc(8);
+    head.writeUInt32BE(data.length, 0);
+    head.write(type, 4, 'ascii');
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(crc32(Buffer.concat([head.subarray(4), data])), 0);
+    return Buffer.concat([head, data, crc]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8;
+  ihdr[9] = 2;
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
+}
+
+/** The files packed in a zip (deflated, names in UTF-8). */
+function saveZip(name, files) {
+  const locals = [];
+  const centrals = [];
+  let offset = 0;
+  for (const [file, data] of files) {
+    const nameBytes = Buffer.from(file, 'utf8');
+    const packed = deflateRawSync(data);
+    const crc = crc32(data);
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(0x800, 6);
+    local.writeUInt16LE(8, 8);
+    local.writeUInt32LE(crc, 14);
+    local.writeUInt32LE(packed.length, 18);
+    local.writeUInt32LE(data.length, 22);
+    local.writeUInt16LE(nameBytes.length, 26);
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(20, 4);
+    central.writeUInt16LE(20, 6);
+    central.writeUInt16LE(0x800, 8);
+    central.writeUInt16LE(8, 10);
+    central.writeUInt32LE(crc, 16);
+    central.writeUInt32LE(packed.length, 20);
+    central.writeUInt32LE(data.length, 24);
+    central.writeUInt16LE(nameBytes.length, 28);
+    central.writeUInt32LE(offset, 42);
+    locals.push(local, nameBytes, packed);
+    centrals.push(central, nameBytes);
+    offset += 30 + nameBytes.length + packed.length;
+  }
+  const dir = Buffer.concat(centrals);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(files.length, 8);
+  end.writeUInt16LE(files.length, 10);
+  end.writeUInt32LE(dir.length, 12);
+  end.writeUInt32LE(offset, 16);
+  const zip = Buffer.concat([...locals, dir, end]);
+  writeFileSync(join(out, name), zip);
+  console.log(name, files.length, 'files', zip.length, 'bytes');
+}
+
+/**
+ * A dice 30 mm across: an OBJ (Y up) whose sides are places on one picture of the six faces
+ * (3 × 2 squares), with its MTL file and the picture.
+ */
+function dice() {
+  const T = 64;
+  const pips = { 1: [[1, 1]], 2: [[0, 0], [2, 2]], 3: [[0, 0], [1, 1], [2, 2]], 4: [[0, 0], [2, 0], [0, 2], [2, 2]], 5: [[0, 0], [2, 0], [1, 1], [0, 2], [2, 2]], 6: [[0, 0], [2, 0], [0, 1], [2, 1], [0, 2], [2, 2]] };
+  const picture = png(T * 3, T * 2, (x, y) => {
+    const n = Math.floor(y / T) * 3 + Math.floor(x / T) + 1;
+    const [lx, ly] = [x % T, y % T];
+    if (lx < 3 || ly < 3 || lx > T - 4 || ly > T - 4) return [203, 213, 225];
+    for (const [i, j] of pips[n]) if (Math.hypot(lx - (16 + i * 16), ly - (16 + j * 16)) < 6.5) return n === 1 ? [220, 38, 38] : [17, 24, 39];
+    return [255, 250, 240];
+  });
+  const s = 15;
+  // Each side: its four corners (counterclockwise from outside) and its number; opposite sides add up to 7.
+  const sides = [
+    [[[-s, -s, s], [s, -s, s], [s, s, s], [-s, s, s]], 1],
+    [[[s, -s, -s], [-s, -s, -s], [-s, s, -s], [s, s, -s]], 6],
+    [[[s, -s, s], [s, -s, -s], [s, s, -s], [s, s, s]], 2],
+    [[[-s, -s, -s], [-s, -s, s], [-s, s, s], [-s, s, -s]], 5],
+    [[[-s, s, s], [s, s, s], [s, s, -s], [-s, s, -s]], 3],
+    [[[-s, -s, -s], [s, -s, -s], [s, -s, s], [-s, -s, s]], 4],
+  ];
+  const vs = [];
+  const vts = [];
+  const fs = [];
+  for (const [corners, n] of sides) {
+    const col = (n - 1) % 3;
+    const row = Math.floor((n - 1) / 3);
+    // V counts from the bottom of the picture.
+    const [u0, u1] = [col / 3, (col + 1) / 3];
+    const [v1, v0] = [1 - row / 2, 1 - (row + 1) / 2];
+    const base = vs.length;
+    corners.forEach((p) => vs.push(`v ${p.join(' ')}`));
+    [[u0, v0], [u1, v0], [u1, v1], [u0, v1]].forEach(([u, v]) => vts.push(`vt ${u.toFixed(4)} ${v.toFixed(4)}`));
+    fs.push(`f ${[1, 2, 3, 4].map((k) => `${base + k}/${base + k}`).join(' ')}`);
+  }
+  const obj = `# sample dice (millimeters, Y up)\nmtllib dice.mtl\no dice\n${vs.join('\n')}\n${vts.join('\n')}\nusemtl dice\n${fs.join('\n')}\n`;
+  const mtl = 'newmtl dice\nKd 1 1 1\nmap_Kd textures/dice.png\n';
+  saveZip('dice.zip', [
+    ['dice/dice.obj', Buffer.from(obj)],
+    ['dice/dice.mtl', Buffer.from(mtl)],
+    ['dice/textures/dice.png', picture],
+  ]);
 }
 
 /** A closed box from `min` to `max`, faces outward. */
@@ -121,3 +277,16 @@ save('pawn.stl', lathe([[0, 0], [16, 0], [16, 5], [13, 8], [9, 12], [6, 22], [5,
 
 // 6. L字アングル: two plates at a right angle; only part of it fits in one box.
 save('angle.stl', [...box([0, 0, 0], [80, 30, 4]), ...box([0, 0, 0], [4, 30, 50])]);
+
+// 7. コーン (OBJ): a traffic cone on a square base, with a color on each corner.
+saveObj('cone.obj', [
+  { tris: box([-22, -22, 0], [22, 22, 4]), color: [0.12, 0.16, 0.22] },
+  { tris: lathe([[0, 4], [16, 4], [12, 20]], 32), color: [0.98, 0.45, 0.09] },
+  { tris: lathe([[12, 20], [10.5, 30]], 32), color: [0.97, 0.98, 0.99] },
+  { tris: lathe([[10.5, 30], [6, 50]], 32), color: [0.98, 0.45, 0.09] },
+  { tris: lathe([[6, 50], [4.5, 57]], 32), color: [0.97, 0.98, 0.99] },
+  { tris: lathe([[4.5, 57], [3, 70], [0, 70]], 32), color: [0.98, 0.45, 0.09] },
+]);
+
+// 8. サイコロ (OBJ + MTL + PNG in a zip): a picture on each side.
+dice();

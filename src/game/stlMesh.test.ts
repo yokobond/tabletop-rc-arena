@@ -13,6 +13,7 @@ import {
   thinMesh,
   unbakeMesh,
 } from './stlMesh';
+import { isObjFile, readMeshFile, readObj } from './objMesh';
 
 type P = [number, number, number];
 type Tri = [P, P, P];
@@ -107,6 +108,48 @@ describe('reading STL files', () => {
     expect(tris).toBeLessThanOrEqual(MAX_MESH_TRIANGLES);
     expect(tris).toBeGreaterThan(MAX_MESH_TRIANGLES / 4);
     expect(extents(thin.pos)[1]).toBeGreaterThan(55);
+  });
+});
+
+const enc = (text: string) => new TextEncoder().encode(text).buffer as ArrayBuffer;
+
+/** An OBJ box from 0 to (x, y, z) (Y up), made of quads, with texture and normal numbers. */
+function objBox(x: number, y: number, z: number, negative = false) {
+  const vs = Array.from({ length: 8 }, (_, i) => `v ${i & 1 ? x : 0} ${i & 2 ? y : 0} ${i & 4 ? z : 0}`);
+  const quads = [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]];
+  const ref = (i: number) => (negative ? `${i - 8}/1/1` : `${i + 1}/1/1`);
+  const fs = quads.map((q) => `f ${q.map(ref).join(' ')}`);
+  return `# box\nmtllib box.mtl\no box\n${vs.join('\n')}\nvt 0 0\nvn 0 0 1\nusemtl red\n${fs.join('\n')}\n`;
+}
+
+describe('reading OBJ files', () => {
+  it('reads corners and faces (quads cut into triangles), keeping Y up', () => {
+    for (const negative of [false, true]) {
+      const mesh = readObj(enc(objBox(80, 60, 40, negative)));
+      expect(mesh.pos.length / 3).toBe(8);
+      expect(mesh.idx.length / 3).toBe(12);
+      const m = measureMesh(mesh);
+      expect(m.size.map((v) => Math.round(v))).toEqual([80, 60, 40]);
+      expect(m.volume).toBeCloseTo(80 * 60 * 40, 0);
+    }
+  });
+
+  it('refuses what is not a mesh', () => {
+    expect(() => readObj(enc('hello'))).toThrow(StlError);
+    expect(() => readObj(enc('v 0 0 0\nv 1 0 0\n'))).toThrow(StlError);
+    expect(() => readObj(enc('v 0 0 0\nv 1 0 0\nf 1 2 9\n'))).toThrow(StlError);
+  });
+
+  it('tells OBJ from STL by name, then by what is in it', () => {
+    const obj = enc(objBox(10, 10, 10));
+    const stl = binaryStl(boxTris(10, 10, 10));
+    expect(isObjFile('a.OBJ', stl)).toBe(true);
+    expect(isObjFile('a.stl', obj)).toBe(false);
+    expect(isObjFile('noname', obj)).toBe(true);
+    expect(isObjFile('noname', stl)).toBe(false);
+    expect(isObjFile('noname', textStl(boxTris(10, 10, 10)))).toBe(false);
+    expect(measureMesh(readMeshFile('noname', obj)).size.map(Math.round)).toEqual([10, 10, 10]);
+    expect(measureMesh(readMeshFile('x.stl', stl)).size.map(Math.round)).toEqual([10, 10, 10]);
   });
 });
 

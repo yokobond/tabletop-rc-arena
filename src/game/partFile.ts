@@ -13,8 +13,8 @@ const FORMAT = 'rc-sumo-parts';
 const VERSION = 1;
 /** As many as the tray holds. */
 export const MAX_FILE_PARTS = 24;
-/** Far above any look (1500 triangles), and still quick to check. */
-const MAX_MESH_CHARS = 200_000;
+/** Far above any look (1500 triangles and a picture of at most 128 KB), and still quick to check. */
+const MAX_MESH_CHARS = 300_000;
 const BASE64 = /^[A-Za-z0-9+/]+=*$/;
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;

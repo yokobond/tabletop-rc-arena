@@ -10,10 +10,27 @@ export const MAX_STL_TRIANGLES = 3_000_000;
 /** What a part's look may have, so that it stays a few KB. */
 export const MAX_MESH_TRIANGLES = 1500;
 
-/** A mesh as vertices (xyz, Y up) and triangles (three vertex numbers each). */
+/** What a look may carry for its picture: JPEG or PNG bytes, at most this many. */
+export const MAX_TEXTURE_BYTES = 128 * 1024;
+
+/**
+ * A mesh as vertices (xyz, Y up) and triangles (three vertex numbers each), and what it may have
+ * for color: a color for each vertex, and a place on a picture for each vertex with the picture.
+ */
 export interface SourceMesh {
   pos: Float32Array;
   idx: Uint32Array;
+  /** A color for each vertex (rgb, 0 to 1, as on screen). */
+  col?: Float32Array;
+  /** A place on `texture` for each vertex (u right, v up, 0 to 1). */
+  uv?: Float32Array;
+  /**
+   * Which piece of the surface each vertex is on (one color, one patch of the picture). Thinning
+   * merges only the vertices of the same piece, so that colors and the picture keep their edges.
+   */
+  grp?: Uint32Array;
+  /** The picture `uv` points into: JPEG or PNG bytes. */
+  texture?: Uint8Array;
 }
 
 export type StlProblem = 'empty' | 'too-big' | 'unreadable';
@@ -35,10 +52,11 @@ export class StlError extends Error {
 export function readStl(buf: ArrayBuffer): SourceMesh {
   const soup = isBinary(buf) ? readBinary(buf) : readText(buf);
   if (soup.length < 9) throw new StlError('empty');
-  return cluster(soup, null, WELD_CELLS);
+  return cluster({ pos: soup, idx: null }, WELD_CELLS);
 }
 
-function isBinary(buf: ArrayBuffer) {
+/** Whether the bytes are a binary STL file. */
+export function isBinary(buf: ArrayBuffer) {
   if (buf.byteLength < 84) return false;
   const n = new DataView(buf).getUint32(80, true);
   if (84 + n * 50 === buf.byteLength) return true;
@@ -93,7 +111,7 @@ function readText(buf: ArrayBuffer): Float32Array {
 // ---------------------------------------------------------------------------
 // Thinning: vertices in the same little cube become one (vertex clustering).
 // ---------------------------------------------------------------------------
-const WELD_CELLS = 131071;
+export const WELD_CELLS = 131071;
 
 function bounds(pos: Float32Array) {
   const min: Vec3 = [Infinity, Infinity, Infinity];
@@ -108,20 +126,35 @@ function bounds(pos: Float32Array) {
   return { min, max };
 }
 
+/** Vertices with what they carry; `idx` null when they are loose triangles (three per triangle). */
+export type LooseMesh = Omit<SourceMesh, 'idx' | 'texture'> & { idx: Uint32Array | null };
+
 /**
  * Merges the vertices that fall in the same cell of a grid `cells` cells across the mesh's longest
  * side (each becomes their average) and drops the triangles that collapse or repeat. `idx` null
- * reads `pos` as loose triangles.
+ * reads `pos` as loose triangles. Vertices of different pieces (`grp`) in one cell stay apart but
+ * take the same place, so a color or picture edge stays sharp and the surface has no cracks; their
+ * color and picture place are the average of their own piece's.
  */
-function cluster(pos: Float32Array, idx: Uint32Array | null, cells: number): SourceMesh {
+export function cluster(src: LooseMesh, cells: number): SourceMesh {
+  const { pos, idx, col, uv, grp } = src;
   const { min, max } = bounds(pos);
   const longest = Math.max(max[0] - min[0], max[1] - min[1], max[2] - min[2]);
   if (!(longest > 0)) throw new StlError('empty');
   const cell = longest / cells;
   const span = [0, 1, 2].map((k) => Math.floor((max[k] - min[k]) / cell) + 1);
-  const ids = new Map<number, number>();
+  let pieces = 1;
+  if (grp) for (let i = 0; i < grp.length; i++) pieces = Math.max(pieces, grp[i] + 1);
+  const cellIds = new Map<number, number>();
   const sums: number[] = [];
   const counts: number[] = [];
+  const outIds = new Map<number, number>();
+  /** For each merged vertex: its cell, its piece, how many it holds, and its color and picture sums. */
+  const cellOf: number[] = [];
+  const grpOf: number[] = [];
+  const outCounts: number[] = [];
+  const colSums: number[] = [];
+  const uvSums: number[] = [];
   const nv = pos.length / 3;
   const remap = new Uint32Array(nv);
   for (let v = 0; v < nv; v++) {
@@ -132,10 +165,10 @@ function cluster(pos: Float32Array, idx: Uint32Array | null, cells: number): Sou
     const iy = Math.min(span[1] - 1, Math.floor((y - min[1]) / cell));
     const iz = Math.min(span[2] - 1, Math.floor((z - min[2]) / cell));
     const key = (ix * span[1] + iy) * span[2] + iz;
-    let id = ids.get(key);
+    let id = cellIds.get(key);
     if (id === undefined) {
       id = counts.length;
-      ids.set(key, id);
+      cellIds.set(key, id);
       sums.push(0, 0, 0);
       counts.push(0);
     }
@@ -143,10 +176,23 @@ function cluster(pos: Float32Array, idx: Uint32Array | null, cells: number): Sou
     sums[id * 3 + 1] += y;
     sums[id * 3 + 2] += z;
     counts[id]++;
-    remap[v] = id;
+    const g = grp ? grp[v] : 0;
+    const outKey = id * pieces + g;
+    let out = outIds.get(outKey);
+    if (out === undefined) {
+      out = cellOf.length;
+      outIds.set(outKey, out);
+      cellOf.push(id);
+      grpOf.push(g);
+      outCounts.push(0);
+      if (col) colSums.push(0, 0, 0);
+      if (uv) uvSums.push(0, 0);
+    }
+    outCounts[out]++;
+    if (col) for (let k = 0; k < 3; k++) colSums[out * 3 + k] += col[v * 3 + k];
+    if (uv) for (let k = 0; k < 2; k++) uvSums[out * 2 + k] += uv[v * 2 + k];
+    remap[v] = out;
   }
-  const out = new Float32Array(sums.length);
-  for (let i = 0; i < counts.length; i++) for (let k = 0; k < 3; k++) out[i * 3 + k] = sums[i * 3 + k] / counts[i];
   const nt = idx ? idx.length / 3 : nv / 3;
   const tris: number[] = [];
   const seen = new Set<string>();
@@ -154,25 +200,37 @@ function cluster(pos: Float32Array, idx: Uint32Array | null, cells: number): Sou
     const a = remap[idx ? idx[t * 3] : t * 3];
     const b = remap[idx ? idx[t * 3 + 1] : t * 3 + 1];
     const c = remap[idx ? idx[t * 3 + 2] : t * 3 + 2];
-    if (a === b || b === c || a === c) continue;
+    // Corners in one cell are in one place, even when they are on different pieces.
+    if (cellOf[a] === cellOf[b] || cellOf[b] === cellOf[c] || cellOf[a] === cellOf[c]) continue;
     const key = [a, b, c].sort((p, q) => p - q).join(',');
     if (seen.has(key)) continue;
     seen.add(key);
     tris.push(a, b, c);
   }
   // Vertices whose triangles all collapsed are dropped.
-  const used = new Int32Array(counts.length).fill(-1);
+  const used = new Int32Array(cellOf.length).fill(-1);
   const kept: number[] = [];
+  const keptCol: number[] = [];
+  const keptUv: number[] = [];
+  const keptGrp: number[] = [];
   const idxOut = new Uint32Array(tris.length);
   for (let i = 0; i < tris.length; i++) {
     const v = tris[i];
     if (used[v] < 0) {
       used[v] = kept.length / 3;
-      kept.push(out[v * 3], out[v * 3 + 1], out[v * 3 + 2]);
+      const c = cellOf[v];
+      kept.push(sums[c * 3] / counts[c], sums[c * 3 + 1] / counts[c], sums[c * 3 + 2] / counts[c]);
+      if (col) for (let k = 0; k < 3; k++) keptCol.push(colSums[v * 3 + k] / outCounts[v]);
+      if (uv) for (let k = 0; k < 2; k++) keptUv.push(uvSums[v * 2 + k] / outCounts[v]);
+      if (grp) keptGrp.push(grpOf[v]);
     }
     idxOut[i] = used[v];
   }
-  return { pos: new Float32Array(kept), idx: idxOut };
+  const mesh: SourceMesh = { pos: new Float32Array(kept), idx: idxOut };
+  if (col) mesh.col = new Float32Array(keptCol);
+  if (uv) mesh.uv = new Float32Array(keptUv);
+  if (grp) mesh.grp = Uint32Array.from(keptGrp);
+  return mesh;
 }
 
 /** The mesh with at most `limit` triangles: coarser grids until it fits. */
@@ -181,14 +239,24 @@ export function thinMesh(mesh: SourceMesh, limit = MAX_MESH_TRIANGLES): SourceMe
   if (tris <= limit) return mesh;
   let cells = 128;
   for (let tries = 0; tries < 24; tries++) {
-    const thin = cluster(mesh.pos, mesh.idx, cells);
+    const thin = cluster(mesh, cells);
     tris = thin.idx.length / 3;
-    if (tris <= limit || cells <= 2) return thin;
+    if (tris <= limit || cells <= 2) return withTexture(thin, mesh);
     // Triangles go with the square of the grid.
     cells = Math.max(2, Math.min(cells - 1, Math.floor(cells * Math.sqrt(limit / tris) * 0.95)));
   }
-  return cluster(mesh.pos, mesh.idx, 2);
+  return withTexture(cluster(mesh, 2), mesh);
 }
+
+const withTexture = (mesh: SourceMesh, from: SourceMesh): SourceMesh => (from.texture ? { ...mesh, texture: from.texture } : mesh);
+
+/** The mesh without its colors and picture (to be drawn in the part's one color). */
+export function plainMesh(mesh: SourceMesh): SourceMesh {
+  return { pos: mesh.pos, idx: mesh.idx };
+}
+
+/** Whether the mesh carries colors or a picture of its own. */
+export const hasLook = (mesh: { col?: unknown; uv?: unknown; texture?: unknown }) => !!(mesh.col || (mesh.uv && mesh.texture));
 
 // ---------------------------------------------------------------------------
 // The shape it bumps with: the biggest box, tube or ball that fits inside the mesh, so that
@@ -459,7 +527,7 @@ export function measureMesh(mesh: SourceMesh): MeshMeasure {
   // An open mesh gives nonsense: no more than its box can hold.
   if (volume > size[0] * size[1] * size[2]) volume = 0;
   const mid = [0, 1, 2].map((k) => (min[k] + max[k]) / 2) as Vec3;
-  return { mid, size, volume, ...innerShapes(voxelize(thinMesh(mesh, VOXEL_TRIANGLES), min, size)) };
+  return { mid, size, volume, ...innerShapes(voxelize(thinMesh(plainMesh(mesh), VOXEL_TRIANGLES), min, size)) };
 }
 
 export type FitKind = 'box' | 'cylinder' | 'ball';
@@ -522,21 +590,36 @@ export function bestFit(fits: Record<FitKind, ShapeFit | null>): FitKind | null 
 // ---------------------------------------------------------------------------
 // The look as bytes: what a part carries (by id) and what goes to other browsers.
 // ---------------------------------------------------------------------------
+/** A look with only its shape; it keeps the bytes (and the names) the looks made before colors had. */
 const MESH_VERSION = 1;
+/** A look with colors or a picture: what the flags say follows the triangles. */
+const MESH_VERSION_LOOK = 2;
+const HAS_COL = 1;
+const HAS_UV = 2;
+const HAS_TEXTURE = 4;
 const HEADER = 8;
 /** Vertices are kept to 0.1 mm. */
 const UNIT = 10000;
+const UV_UNIT = 65535;
 
 const R_Y90: Mat3 = [0, 0, 1, 0, 1, 0, -1, 0, 0];
 const mulMat = (a: Mat3, b: Mat3): Mat3 =>
   [0, 1, 2].flatMap((i) => [0, 1, 2].map((j) => a[i * 3] * b[j] + a[i * 3 + 1] * b[3 + j] + a[i * 3 + 2] * b[6 + j]));
 const transpose = (m: Mat3): Mat3 => [m[0], m[3], m[6], m[1], m[4], m[7], m[2], m[5], m[8]];
 
+/** Whether the bytes are a picture a look may carry: JPEG or PNG. */
+export function isTextureBytes(bytes: Uint8Array) {
+  const jpeg = bytes.length > 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+  const png = bytes.length > 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47;
+  return jpeg || png;
+}
+
 /**
  * The mesh at `scale`, centered on its shape and turned into the part's own frame, as bytes. A tube that
  * lies (its axis along x or z) is turned so that its axis is the part's Y and comes out lying:
  * the look ends up the way the player saw it, at most turned a quarter around. A box tilted by
- * `tilt` (degrees, see `turnMatrix`) turns the look back by as much instead.
+ * `tilt` (degrees, see `turnMatrix`) turns the look back by as much instead. Its colors and
+ * picture go along.
  */
 export function bakeMesh(mesh: SourceMesh, scale: number, fit: ShapeFit, tilt?: Vec3): { bytes: Uint8Array; lying: boolean } {
   const lying = fit.shape.kind === 'cylinder' && fit.axis !== 1;
@@ -546,9 +629,13 @@ export function bakeMesh(mesh: SourceMesh, scale: number, fit: ShapeFit, tilt?: 
   const turn: Mat3 | null = tilted ? transpose(turnMatrix(tilt!)) : !lying ? null : fit.axis === 2 ? unlie : mulMat(unlie, R_Y90);
   const nv = mesh.pos.length / 3;
   const nt = mesh.idx.length / 3;
-  const bytes = new Uint8Array(HEADER + nv * 6 + nt * 6);
+  const texture = mesh.uv && mesh.texture && isTextureBytes(mesh.texture) && mesh.texture.length <= MAX_TEXTURE_BYTES ? mesh.texture : null;
+  const flags = (mesh.col ? HAS_COL : 0) | (texture ? HAS_UV | HAS_TEXTURE : 0);
+  const extra = (flags & HAS_COL ? nv * 3 : 0) + (flags & HAS_UV ? nv * 4 : 0) + (texture ? 4 + texture.length : 0);
+  const bytes = new Uint8Array(HEADER + nv * 6 + nt * 6 + extra);
   const view = new DataView(bytes.buffer);
-  view.setUint8(0, MESH_VERSION);
+  view.setUint8(0, flags ? MESH_VERSION_LOOK : MESH_VERSION);
+  view.setUint8(1, flags);
   view.setUint16(2, nv, true);
   view.setUint32(4, nt, true);
   const q = (v: number) => Math.max(-32768, Math.min(32767, Math.round(v * UNIT)));
@@ -561,40 +648,83 @@ export function bakeMesh(mesh: SourceMesh, scale: number, fit: ShapeFit, tilt?: 
     view.setInt16(HEADER + v * 6 + 2, q(y), true);
     view.setInt16(HEADER + v * 6 + 4, q(z), true);
   }
-  const at = HEADER + nv * 6;
+  let at = HEADER + nv * 6;
   for (let i = 0; i < nt * 3; i++) view.setUint16(at + i * 2, mesh.idx[i], true);
+  at += nt * 6;
+  if (flags & HAS_COL) {
+    for (let i = 0; i < nv * 3; i++) bytes[at + i] = Math.max(0, Math.min(255, Math.round(mesh.col![i] * 255)));
+    at += nv * 3;
+  }
+  if (flags & HAS_UV) {
+    for (let i = 0; i < nv * 2; i++) view.setUint16(at + i * 2, Math.round(Math.max(0, Math.min(1, mesh.uv![i])) * UV_UNIT), true);
+    at += nv * 4;
+  }
+  if (texture) {
+    view.setUint32(at, texture.length, true);
+    bytes.set(texture, at + 4);
+  }
   return { bytes, lying };
 }
 
-/** A part's look: vertices in meters in the part's frame, and triangles. */
+/** A part's look: vertices in meters in the part's frame, triangles, and its colors and picture if it has them. */
 export interface PartMesh {
   pos: Float32Array;
   idx: Uint16Array;
+  /** A color for each vertex (rgb bytes, as on screen). */
+  col?: Uint8Array;
+  /** A place on `texture` for each vertex (u right, v up, 0 to 1). */
+  uv?: Float32Array;
+  /** JPEG or PNG bytes. */
+  texture?: Uint8Array;
 }
 
 /** The look a part's bytes hold, or null when they are not one. */
 export function decodeMesh(bytes: Uint8Array): PartMesh | null {
   if (bytes.length < HEADER) return null;
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  if (view.getUint8(0) !== MESH_VERSION) return null;
+  const version = view.getUint8(0);
+  if (version !== MESH_VERSION && version !== MESH_VERSION_LOOK) return null;
+  const flags = version === MESH_VERSION_LOOK ? view.getUint8(1) : 0;
+  if (version === MESH_VERSION_LOOK && (flags === 0 || flags & ~(HAS_COL | HAS_UV | HAS_TEXTURE) || !(flags & HAS_UV) !== !(flags & HAS_TEXTURE))) return null;
   const nv = view.getUint16(2, true);
   const nt = view.getUint32(4, true);
-  if (nv < 3 || nt < 1 || nt > MAX_MESH_TRIANGLES || bytes.length !== HEADER + nv * 6 + nt * 6) return null;
+  if (nv < 3 || nt < 1 || nt > MAX_MESH_TRIANGLES) return null;
+  let at = HEADER + nv * 6 + nt * 6;
+  const fixed = at + (flags & HAS_COL ? nv * 3 : 0) + (flags & HAS_UV ? nv * 4 : 0);
+  if (flags & HAS_TEXTURE ? bytes.length < fixed + 4 : bytes.length !== fixed) return null;
   const pos = new Float32Array(nv * 3);
   for (let i = 0; i < nv * 3; i++) pos[i] = view.getInt16(HEADER + i * 2, true) / UNIT;
   const idx = new Uint16Array(nt * 3);
-  const at = HEADER + nv * 6;
+  const tri = HEADER + nv * 6;
   for (let i = 0; i < nt * 3; i++) {
-    const v = view.getUint16(at + i * 2, true);
+    const v = view.getUint16(tri + i * 2, true);
     if (v >= nv) return null;
     idx[i] = v;
   }
-  return { pos, idx };
+  const look: PartMesh = { pos, idx };
+  if (flags & HAS_COL) {
+    look.col = bytes.slice(at, at + nv * 3);
+    at += nv * 3;
+  }
+  if (flags & HAS_UV) {
+    const uv = new Float32Array(nv * 2);
+    for (let i = 0; i < nv * 2; i++) uv[i] = view.getUint16(at + i * 2, true) / UV_UNIT;
+    look.uv = uv;
+    at += nv * 4;
+  }
+  if (flags & HAS_TEXTURE) {
+    const length = view.getUint32(at, true);
+    if (length > MAX_TEXTURE_BYTES || bytes.length !== at + 4 + length) return null;
+    const texture = bytes.slice(at + 4, at + 4 + length);
+    if (!isTextureBytes(texture)) return null;
+    look.texture = texture;
+  }
+  return look;
 }
 
 /**
  * A part's look back as a mesh to make it again (bigger, smaller, another shape), in meters and
- * the way it stood in the maker: a lying tube's look is turned back up.
+ * the way it stood in the maker: a lying tube's look is turned back up. Its colors and picture stay.
  */
 export function unbakeMesh(look: PartMesh, lying: boolean, tilt?: Vec3): SourceMesh {
   const pos = new Float32Array(look.pos);
@@ -605,7 +735,13 @@ export function unbakeMesh(look: PartMesh, lying: boolean, tilt?: Vec3): SourceM
       for (let r = 0; r < 3; r++) pos[i + r] = m[r * 3] * x + m[r * 3 + 1] * y + m[r * 3 + 2] * z;
     }
   }
-  return { pos, idx: Uint32Array.from(look.idx) };
+  const mesh: SourceMesh = { pos, idx: Uint32Array.from(look.idx) };
+  if (look.col) mesh.col = Float32Array.from(look.col, (c) => c / 255);
+  if (look.uv && look.texture) {
+    mesh.uv = new Float32Array(look.uv);
+    mesh.texture = look.texture;
+  }
+  return mesh;
 }
 
 /** A name for the look made from its bytes, so that the same look always has the same name. */
