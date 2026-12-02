@@ -58,13 +58,13 @@ interface OwnShape {
 }
 
 /**
- * What the STL / OBJ picker offers (several files at once: an OBJ with its MTL and pictures, or a zip). iPadOS and iOS gray out a file whose type they cannot match to
- * `accept`, and they know no type for .stl or .obj: there any file may be picked, and one that is
+ * What the STL / OBJ / 3MF picker offers (several files at once: an OBJ with its MTL and pictures, or a zip). iPadOS and iOS gray out a file whose type they cannot match to
+ * `accept`, and they know no type for .stl, .obj or .3mf: there any file may be picked, and one that is
  * neither is turned away once read.
  */
 const APPLE_TOUCH =
   typeof navigator !== 'undefined' && (/iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
-const STL_ACCEPT = APPLE_TOUCH ? undefined : '.stl,.obj,.mtl,.zip,.png,.jpg,.jpeg,.webp,model/stl,application/sla,model/obj,application/zip,image/*';
+const STL_ACCEPT = APPLE_TOUCH ? undefined : '.stl,.obj,.3mf,.mtl,.zip,.png,.jpg,.jpeg,.webp,model/stl,application/sla,model/obj,model/3mf,application/vnd.ms-package.3dmanufacturing-3dmodel+xml,application/zip,image/*';
 
 /** A guess at its weight: printed in PLA (1.24 g/cm³), a quarter filled in. */
 const PRINTED_DENSITY = 1240 * 0.25;
@@ -233,11 +233,11 @@ function shapeWords(shape: PieceShape) {
 const STL_PROBLEM: Record<string, string> = {
   'too-big': 'ファイルが大きすぎます。三角形300万こまでのファイルにしてください。',
   empty: 'ファイルに形が入っていませんでした。',
-  unreadable: 'STL・OBJファイルとして読めませんでした。',
+  unreadable: 'STL・OBJ・3MFファイルとして読めませんでした。',
 };
 
 /**
- * An STL or OBJ file (with the MTL file and pictures picked with it, or in a zip) made ready for
+ * An STL, 3MF or OBJ file (with the MTL file and pictures picked with it, or in a zip) made ready for
  * the maker: thinned, measured, and a size and weight to start from.
  */
 async function readStlFile(files: File[]): Promise<Pick<Draft, 'stl' | 'size' | 'grams' | 'pick' | 'own' | 'fileLook'> & { missing: string[] }> {
@@ -246,7 +246,7 @@ async function readStlFile(files: File[]): Promise<Pick<Draft, 'stl' | 'size' | 
   const measure = measureMesh(full);
   const mesh = thinMesh(full);
   const longest = Math.max(...measure.size);
-  // STL files are in millimeters, nearly always, and OBJ files often are; a tiny one is taken to be in meters.
+  // STL files are in millimeters, nearly always, 3MF files are read in millimeters, and OBJ files often are; a tiny one is taken to be in meters.
   const inMm = longest / 10;
   const size = clamp(Math.round((inMm >= 1 || longest * 100 > 30 ? inMm : longest * 100) * 2) / 2, SIDE_CM);
   const scale = size / 100 / longest;
@@ -319,7 +319,7 @@ export function PartMaker({ player, editing, onSave, onDelete, onClose }: Props)
     try {
       const { missing, ...read } = await readStlFile(files);
       setDraft((d) => ({ ...d, ...read, name: d.name.trim() ? d.name : read.stl!.file }));
-      if (missing.length) setNote(`${missing.join('、')} が見つからなかったので、その色やもようは使えませんでした。OBJ といっしょに選ぶか、zip にまとめて選んでください。`);
+      if (missing.length) setNote(`${missing.join('、')} が見つからなかった（または読めなかった）ので、その色やもようは使えませんでした。OBJ のときは、OBJ といっしょに選ぶか、zip にまとめて選んでください。`);
     } catch (err) {
       console.error(err);
       setProblem(STL_PROBLEM[err instanceof StlError ? err.problem : 'unreadable']);
@@ -395,7 +395,7 @@ export function PartMaker({ player, editing, onSave, onDelete, onClose }: Props)
               ) : (
                 <label className={`g-button pm-stl-load${reading ? ' pm-busy' : ''}`}>
                   <FileIcon />
-                  {reading ? 'よみこみ中…' : 'STL・OBJファイルからつくる'}
+                  {reading ? 'よみこみ中…' : 'STL・OBJ・3MFファイルからつくる'}
                   <input
                     type="file"
                     accept={STL_ACCEPT}

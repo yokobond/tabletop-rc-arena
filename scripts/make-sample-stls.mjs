@@ -1,7 +1,8 @@
 /**
  * Sample STL files for trying the part maker (public/samples/): binary STL, millimeters, Z up as
  * 3D printers expect. Two samples are Wavefront OBJ (text, millimeters, Y up) with colors: a cone
- * with a color on each corner, and a dice with an MTL file and a picture, packed in a zip. Run from the repository root to make them again:
+ * with a color on each corner, and a dice with an MTL file and a picture, packed in a zip. One is
+ * 3MF (millimeters, Z up) with a color for each part. Run from the repository root to make them again:
  *
  *   node scripts/make-sample-stls.mjs
  */
@@ -184,6 +185,53 @@ function dice() {
   ]);
 }
 
+/**
+ * A 3MF file (a zip with the model as XML) of parts with a color each: one object for each part,
+ * put together as components of one object, as slicers write them.
+ */
+function save3mf(name, parts) {
+  const colors = parts.map((p) => `<base name="${p.name}" displaycolor="#${p.color.map((c) => Math.round(c * 255).toString(16).padStart(2, '0')).join('').toUpperCase()}"/>`);
+  const objects = parts.map((p, i) => {
+    const ids = new Map();
+    const vs = [];
+    const ts = [];
+    for (const tri of p.tris) {
+      const corner = tri.map((pt) => {
+        const key = pt.map((v) => v.toFixed(4)).join(' ');
+        if (!ids.has(key)) {
+          ids.set(key, ids.size);
+          vs.push(`<vertex x="${pt[0].toFixed(4)}" y="${pt[1].toFixed(4)}" z="${pt[2].toFixed(4)}"/>`);
+        }
+        return ids.get(key);
+      });
+      if (new Set(corner).size === 3) ts.push(`<triangle v1="${corner[0]}" v2="${corner[1]}" v3="${corner[2]}"/>`);
+    }
+    return `<object id="${i + 2}" type="model" pid="1" pindex="${i}" name="${p.name}"><mesh><vertices>${vs.join('')}</vertices><triangles>${ts.join('')}</triangles></mesh></object>`;
+  });
+  const whole = parts.length + 2;
+  const model = `<?xml version="1.0" encoding="UTF-8"?>
+<model unit="millimeter" xml:lang="ja-JP" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">
+<resources>
+<basematerials id="1">${colors.join('')}</basematerials>
+${objects.join('\n')}
+<object id="${whole}" type="model" name="${name.replace(/\.3mf$/, '')}"><components>${parts.map((_, i) => `<component objectid="${i + 2}"/>`).join('')}</components></object>
+</resources>
+<build><item objectid="${whole}" transform="1 0 0 0 1 0 0 0 1 0 0 0"/></build>
+</model>
+`;
+  const types = `<?xml version="1.0" encoding="UTF-8"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/></Types>
+`;
+  const rels = `<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>
+`;
+  saveZip(name, [
+    ['[Content_Types].xml', Buffer.from(types)],
+    ['_rels/.rels', Buffer.from(rels)],
+    ['3D/3dmodel.model', Buffer.from(model)],
+  ]);
+}
+
 /** A closed box from `min` to `max`, faces outward. */
 function box([x0, y0, z0], [x1, y1, z1]) {
   const c = (i) => [i & 1 ? x1 : x0, i & 2 ? y1 : y0, i & 4 ? z1 : z0];
@@ -290,3 +338,18 @@ saveObj('cone.obj', [
 
 // 8. サイコロ (OBJ + MTL + PNG in a zip): a picture on each side.
 dice();
+
+// 9. きのこ (3MF): a red cap with white spots on a white stem, each part its own color.
+const spots = [];
+for (let i = 0; i < 6; i++) {
+  const a = (i / 6) * TAU;
+  const r = 15;
+  // The cap's top is at 34.3 mm here (between [19, 31] and [13, 36]): the spots stick out a little.
+  const z = 34;
+  spots.push(...lathe([[0, -1.6], [3, -1.6], [3, 0.8], [0, 1.2]], 16).map((tri) => tri.map(([x, y, h]) => [Math.cos(a) * r + x, Math.sin(a) * r + y, z + h])));
+}
+save3mf('mushroom.3mf', [
+  { name: 'stem', color: [0.96, 0.93, 0.86], tris: lathe([[0, 0], [9, 0], [10, 4], [8, 16], [7, 25], [0, 25]], 32) },
+  { name: 'cap', color: [0.86, 0.15, 0.15], tris: lathe([[0, 22], [22, 22], [22, 25], [19, 31], [13, 36], [0, 38]], 48) },
+  { name: 'spots', color: [1, 1, 1], tris: spots },
+]);
