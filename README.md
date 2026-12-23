@@ -142,7 +142,10 @@ npm run build   # 型チェックと本番ビルド
 cp .env.example .env.local                # VITE_CROQUET_BOX を設定
 cp .env.deploy.example .env.deploy.local  # DEPLOY_BASE と DEPLOY_TARGET を設定
 npm run deploy                            # 型チェック、ビルド、rsync
+npm run deploy:maintenance                # メンテナンス画面に切り替え（復旧は npm run deploy）
 ```
+
+`npm run deploy:maintenance` を実行すると、`maintenance/index.html` のみが `rsync --delete` で配置され、既存のアプリ本体や `samples/` が置き換わります。通常の `npm run deploy` を実行すれば復旧します。
 
 ### 複数端末での確認と開発サーバーの更新
 
