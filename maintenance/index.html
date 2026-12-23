@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#0F172A" />
+    <meta name="robots" content="noindex, nofollow" />
+    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+    <meta http-equiv="Pragma" content="no-cache" />
+    <title>メンテナンス中 | Tabletop RC Sumo Arena</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%276%27 fill=%27%230F172A%27/%3E%3Crect x=%277%27 y=%2712%27 width=%2718%27 height=%278%27 rx=%272%27 fill=%27%23EF4444%27/%3E%3Ccircle cx=%2711%27 cy=%2722%27 r=%273%27 fill=%27%23F1F5F9%27/%3E%3Ccircle cx=%2721%27 cy=%2722%27 r=%273%27 fill=%27%23F1F5F9%27/%3E%3C/svg%3E" />
+    <style>
+      :root {
+        --background: #0f172a;
+        --surface: rgba(15, 23, 42, 0.88);
+        --line: rgba(148, 163, 184, 0.28);
+        --text: #f1f5f9;
+        --muted: #a8b5c8;
+        --amber: #f59e0b;
+        --amber-soft: rgba(245, 158, 11, 0.16);
+        --amber-line: rgba(245, 158, 11, 0.42);
+        --font-ui: 'Hiragino Sans', 'Yu Gothic UI', 'Noto Sans JP', system-ui, -apple-system, sans-serif;
+        --safe-top: env(safe-area-inset-top, 0px);
+        --safe-bottom: env(safe-area-inset-bottom, 0px);
+        --safe-left: env(safe-area-inset-left, 0px);
+        --safe-right: env(safe-area-inset-right, 0px);
+        color-scheme: dark;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        min-height: 100%;
+        background: radial-gradient(circle at top, #1e293b 0%, var(--background) 60%);
+        color: var(--text);
+        font-family: var(--font-ui);
+        -webkit-font-smoothing: antialiased;
+      }
+
+      body {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 100dvh;
+        padding:
+          calc(24px + var(--safe-top))
+          calc(20px + var(--safe-right))
+          calc(24px + var(--safe-bottom))
+          calc(20px + var(--safe-left));
+      }
+
+      main {
+        width: min(520px, 100%);
+        padding: clamp(28px, 6vw, 44px) clamp(22px, 5vw, 36px);
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 16px;
+        text-align: center;
+        box-shadow: 0 20px 50px rgba(0, 0, 0, 0.4);
+      }
+
+      .badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        padding: 5px 12px;
+        margin-bottom: 18px;
+        border: 1px solid var(--amber-line);
+        border-radius: 999px;
+        background: var(--amber-soft);
+        color: var(--amber);
+        font-size: 12px;
+        font-weight: 700;
+        letter-spacing: 0.12em;
+      }
+
+      .dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: var(--amber);
+      }
+
+      .app-name {
+        margin: 0 0 12px;
+        color: var(--muted);
+        font-size: 14px;
+        font-weight: 700;
+        letter-spacing: 0.04em;
+      }
+
+      h1 {
+        margin: 0 0 16px;
+        font-size: clamp(22px, 5vw, 28px);
+        line-height: 1.4;
+      }
+
+      .message {
+        margin: 0;
+        color: var(--muted);
+        font-size: 15px;
+        line-height: 1.8;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <div class="badge"><span class="dot" aria-hidden="true"></span>MAINTENANCE</div>
+      <p class="app-name">Tabletop RC Sumo Arena</p>
+      <h1>ただいまメンテナンス中です</h1>
+      <p class="message">ご不便をおかけしますが、再開までしばらくお待ちください。</p>
+    </main>
+  </body>
+</html>
